@@ -1,4 +1,5 @@
 import { AppError, ERROR_CODES } from '../utils/errors.js';
+import { recordGitHubRawRequest, updateGitHubRateLimitFromHeaders } from '../utils/apiStats.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com';
@@ -83,6 +84,13 @@ async function fetchWithRetry(url, options = {}, { retries = MAX_RETRIES, signal
       throw lastError;
     }
 
+    if (url.startsWith(GITHUB_API_BASE) && response.headers) {
+      const hasAuth = Boolean(options?.headers?.Authorization);
+      updateGitHubRateLimitFromHeaders(response.headers, { authenticated: hasAuth });
+    } else if (url.startsWith(GITHUB_RAW_BASE)) {
+      recordGitHubRawRequest();
+    }
+
     if (response.ok) {
       return response;
     }
@@ -121,6 +129,19 @@ async function fetchWithRetry(url, options = {}, { retries = MAX_RETRIES, signal
   }
 
   throw lastError || new AppError(ERROR_CODES.UNKNOWN, 'GitHub request failed.');
+}
+
+/**
+ * Queries GitHub's `/rate_limit` endpoint (does not consume core API quota) to refresh rate-limit stats.
+ */
+export async function fetchGitHubRateLimit({ token = '', signal } = {}) {
+  const res = await fetchWithRetry(
+    `${GITHUB_API_BASE}/rate_limit`,
+    { headers: buildGitHubHeaders(token) },
+    { retries: 0, signal }
+  );
+  const data = await res.json();
+  return data?.resources?.core || null;
 }
 
 /**

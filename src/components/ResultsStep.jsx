@@ -1,5 +1,6 @@
 import { CheckCircle2, Download, FileCode2, RotateCcw, Sparkles, Trophy, XCircle } from 'lucide-react';
 import { t } from '../utils/i18n.js';
+import { ShareQuizPanel } from './ShareQuizPanel.jsx';
 
 const LEVELS = ['Easy', 'Medium', 'Hard'];
 
@@ -79,6 +80,9 @@ export function ResultsStep({
   submittedAnswers,
   onRetakeQuiz,
   onGenerateNewQuiz,
+  isProctored = false,
+  isAdmin = false,
+  user = null,
 }) {
   const total = questions.length;
   const correctTotal = questions.filter((q) => submittedAnswers[q.id] === q.correctAnswer).length;
@@ -172,19 +176,31 @@ export function ResultsStep({
 
         {/* Action Buttons */}
         <div className="chip-list" style={{ gap: '10px' }}>
-          <button type="button" className="btn btn-secondary" onClick={onRetakeQuiz}>
-            <RotateCcw size={16} />
-            <span>{t(language, 'results.retakeBtn')}</span>
-          </button>
+          {!isProctored && (
+            <button type="button" className="btn btn-secondary" onClick={onRetakeQuiz}>
+              <RotateCcw size={16} />
+              <span>{t(language, 'results.retakeBtn')}</span>
+            </button>
+          )}
           <button type="button" className="btn btn-primary" onClick={onGenerateNewQuiz}>
             <Sparkles size={16} />
-            <span>{t(language, 'results.newQuizBtn')}</span>
+            <span>{isProctored ? 'Back to User Portal' : t(language, 'results.newQuizBtn')}</span>
           </button>
           <button type="button" className="btn btn-secondary" onClick={handleDownloadResult}>
             <Download size={16} />
             <span>{t(language, 'results.downloadBtn')}</span>
           </button>
         </div>
+
+        {isAdmin && !isProctored && (
+          <ShareQuizPanel
+            repoFullName={repoFullName}
+            repoUrl={repoUrl}
+            language={language}
+            questions={questions}
+            user={user}
+          />
+        )}
 
         {/* Full Review */}
         <div className="section-stack" style={{ gap: '12px' }}>

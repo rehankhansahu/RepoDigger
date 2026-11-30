@@ -1,0 +1,551 @@
+import { createClient } from '@supabase/supabase-js';
+
+const SUPABASE_CONFIG_KEY = 'rqg_supabase_config';
+let cachedClient = null;
+let cachedSignature = '';
+
+function safeGetConfigFromStorage() {
+  try {
+    const raw = window.localStorage.getItem(SUPABASE_CONFIG_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getSupabaseConfig() {
+  const stored = typeof window !== 'undefined' ? safeGetConfigFromStorage() : {};
+  const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+  const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const envAdmins = (import.meta.env.VITE_ADMIN_EMAILS || '').trim();
+
+  const url = envUrl || (stored.url || '').trim();
+  const anonKey = envKey || (stored.anonKey || '').trim();
+  const adminEmailsRaw = envAdmins || (stored.adminEmails || '').trim();
+
+  const adminEmails = adminEmailsRaw
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+  return {
+    url,
+    anonKey,
+    adminEmailsRaw,
+    adminEmails,
+    fromEnv: Boolean(envUrl && envKey),
+  };
+}
+
+export function saveSupabaseConfig({ url, anonKey, adminEmails = '' }) {
+  try {
+    window.localStorage.setItem(
+      SUPABASE_CONFIG_KEY,
+      JSON.stringify({
+        url: (url || '').trim(),
+        anonKey: (anonKey || '').trim(),
+        adminEmails: (adminEmails || '').trim(),
+      })
+    );
+    cachedClient = null;
+    cachedSignature = '';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearSupabaseConfig() {
+  try {
+    window.localStorage.removeItem(SUPABASE_CONFIG_KEY);
+    cachedClient = null;
+    cachedSignature = '';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isSupabaseConfigured() {
+  const { url, anonKey } = getSupabaseConfig();
+  return Boolean(url && anonKey);
+}
+
+export function isAdminEmail(email) {
+  const clean = (email || '').trim().toLowerCase();
+  if (!clean) return false;
+  const { adminEmails } = getSupabaseConfig();
+  return adminEmails.includes(clean);
+}
+
+export function getSupabase() {
+  const { url, anonKey } = getSupabaseConfig();
+  if (!url || !anonKey) return null;
+  const sig = `${url}|${anonKey}`;
+  if (cachedClient && cachedSignature === sig) {
+    return cachedClient;
+  }
+  cachedClient = createClient(url, anonKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+  cachedSignature = sig;
+  return cachedClient;
+}
+
+export function buildRedirectUrl() {
+  const url = new URL(window.location.href);
+  // Keep ?quiz=... if student is signing in for a specific shared quiz URL
+  const quizId = url.searchParams.get('quiz');
+  url.hash = '';
+  url.search = quizId ? `?quiz=${encodeURIComponent(quizId)}` : '';
+  return url.toString();
+}
+
+export async function signInWithGoogle() {
+  const supabase = getSupabase();
+  if (!supabase) {
+    throw new Error('Supabase is not configured yet. Please enter Supabase URL and Anon Key.');
+  }
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: buildRedirectUrl(),
+      queryParams: {
+        prompt: 'select_account',
+      },
+    },
+  });
+  if (error) throw error;
+}
+
+export async function signOutUser() {
+  const supabase = getSupabase();
+  if (!supabase) return;
+  await supabase.auth.signOut();
+}
+
+/**
+ * Loads or creates the user's profile row and verifies whether they are deactivated or restricted.
+ */
+export async function fetchAndSyncUserProfile(user) {
+  const supabase = getSupabase();
+  if (!supabase || !user) return null;
+
+  const email = (user.email || '').trim().toLowerCase();
+  const fullName =
+    user.user_metadata?.full_name ||
+    user.user_metadata?.name ||
+    email.split('@')[0] ||
+    'User';
+  const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture || '';
+  const allowlistedAdmin = isAdminEmail(email);
+
+  // Check explicit restricted_emails list first
+  const { data: restrictedRow } = await supabase
+    .from('restricted_emails')
+    .select('email, reason')
+    .eq('email', email)
+    .maybeSingle();
+
+  let { data: profile, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!profile) {
+    const newRow = {
+      id: user.id,
+      email,
+      full_name: fullName,
+      avatar_url: avatarUrl,
+      role: allowlistedAdmin ? 'admin' : 'user',
+      is_active: true,
+      is_restricted: Boolean(restrictedRow),
+      last_seen_at: new Date().toISOString(),
+    };
+    const { data: inserted, error: insertErr } = await supabase
+      .from('profiles')
+      .upsert(newRow, { onConflict: 'id' })
+      .select()
+      .single();
+    if (insertErr) throw insertErr;
+    profile = inserted;
+  } else {
+    const updates = {
+      last_seen_at: new Date().toISOString(),
+      full_name: profile.full_name || fullName,
+      avatar_url: profile.avatar_url || avatarUrl,
+    };
+    if (allowlistedAdmin && profile.role !== 'admin') {
+      updates.role = 'admin';
+    }
+    if (restrictedRow && !profile.is_restricted) {
+      updates.is_restricted = true;
+    }
+    const { data: updated } = await supabase
+      .from('profiles')
+      .update(updates)
+      .eq('id', user.id)
+      .select()
+      .single();
+    if (updated) profile = updated;
+  }
+
+  return {
+    ...profile,
+    isAdmin: profile.role === 'admin' || allowlistedAdmin,
+    restrictionReason: restrictedRow?.reason || '',
+    blocked: !profile.is_active || profile.is_restricted || Boolean(restrictedRow),
+  };
+}
+
+// ==================== Admin Portal APIs ====================
+
+export async function fetchAllProfiles() {
+  const supabase = getSupabase();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function setUserActiveStatus(userId, isActive) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ is_active: Boolean(isActive) })
+    .eq('id', userId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function fetchRestrictedEmails() {
+  const supabase = getSupabase();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('restricted_emails')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function restrictEmail({ email, reason = 'Restricted by Admin', adminEmail = '' }) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail) throw new Error('Email is required');
+
+  const { error: resErr } = await supabase.from('restricted_emails').upsert(
+    {
+      email: cleanEmail,
+      reason: reason.trim() || 'Restricted by Admin',
+      restricted_by: adminEmail,
+    },
+    { onConflict: 'email' }
+  );
+  if (resErr) throw resErr;
+
+  await supabase
+    .from('profiles')
+    .update({ is_restricted: true })
+    .eq('email', cleanEmail);
+}
+
+export async function unrestrictEmail(email) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail) return;
+
+  const { error: delErr } = await supabase
+    .from('restricted_emails')
+    .delete()
+    .eq('email', cleanEmail);
+  if (delErr) throw delErr;
+
+  await supabase
+    .from('profiles')
+    .update({ is_restricted: false })
+    .eq('email', cleanEmail);
+}
+
+// ==================== Shared Quiz URLs ====================
+
+function generateQuizCode() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let code = 'qz_';
+  for (let i = 0; i < 8; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+export function buildSharedQuizUrl(quizId) {
+  const url = new URL(window.location.href);
+  url.hash = '';
+  url.search = `?quiz=${encodeURIComponent(quizId)}`;
+  return url.toString();
+}
+
+export async function createSharedQuiz({
+  title,
+  repoFullName,
+  repoUrl,
+  language,
+  questions,
+  strictProctoring = true,
+  user,
+}) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const id = generateQuizCode();
+  const payload = {
+    id,
+    title: (title || `${repoFullName || 'Repository'} Quiz`).trim(),
+    repo_full_name: repoFullName || 'Repository',
+    repo_url: repoUrl || '',
+    language: language || 'en',
+    questions,
+    strict_proctoring: Boolean(strictProctoring),
+    is_active: true,
+    created_by: user?.id || null,
+    created_by_email: (user?.email || '').toLowerCase(),
+  };
+
+  const { data, error } = await supabase
+    .from('shared_quizzes')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw error;
+
+  return {
+    quiz: data,
+    shareUrl: buildSharedQuizUrl(data.id),
+  };
+}
+
+export async function fetchSharedQuizById(quizId) {
+  const supabase = getSupabase();
+  if (!supabase || !quizId) return null;
+  const { data, error } = await supabase
+    .from('shared_quizzes')
+    .select('*')
+    .eq('id', quizId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function fetchAdminSharedQuizzes() {
+  const supabase = getSupabase();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('shared_quizzes')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function toggleSharedQuizActive(quizId, isActive) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase
+    .from('shared_quizzes')
+    .update({ is_active: Boolean(isActive) })
+    .eq('id', quizId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteSharedQuiz(quizId) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const { error } = await supabase.from('shared_quizzes').delete().eq('id', quizId);
+  if (error) throw error;
+}
+
+// ==================== Quiz Attempts & Anti-Cheat Violations ====================
+
+export async function fetchUserQuizAttempt(quizId, userId) {
+  const supabase = getSupabase();
+  if (!supabase || !quizId || !userId) return null;
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .select('*')
+    .eq('quiz_id', quizId)
+    .eq('user_id', userId)
+    .order('started_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function startQuizAttempt({
+  quizId,
+  quizTitle,
+  repoFullName,
+  user,
+  profile,
+  totalQuestions,
+}) {
+  const supabase = getSupabase();
+  if (!supabase || !user) return null;
+  const payload = {
+    quiz_id: quizId || null,
+    quiz_title: quizTitle || repoFullName || 'Repo Quiz',
+    repo_full_name: repoFullName || '',
+    user_id: user.id,
+    user_email: (user.email || '').toLowerCase(),
+    user_name: profile?.full_name || user.user_metadata?.full_name || user.email,
+    status: 'in_progress',
+    score: 0,
+    total_questions: totalQuestions || 0,
+    answers: {},
+  };
+
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function completeQuizAttempt({ attemptId, score, totalQuestions, answers }) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) return null;
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .update({
+      status: 'completed',
+      score,
+      total_questions: totalQuestions,
+      answers,
+      completed_at: new Date().toISOString(),
+    })
+    .eq('id', attemptId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function reportCheatingViolation({
+  attemptId,
+  quizId,
+  quizTitle,
+  repoFullName,
+  user,
+  profile,
+  score = 0,
+  totalQuestions = 0,
+  answers = {},
+  reason,
+}) {
+  const supabase = getSupabase();
+  if (!supabase || !user) return null;
+
+  const eventEntry = {
+    reason,
+    timestamp: new Date().toISOString(),
+  };
+
+  if (attemptId) {
+    const { data, error } = await supabase
+      .from('quiz_attempts')
+      .update({
+        status: 'terminated_cheating',
+        score,
+        total_questions: totalQuestions,
+        answers,
+        violation_reason: reason,
+        violation_events: [eventEntry],
+        completed_at: new Date().toISOString(),
+      })
+      .eq('id', attemptId)
+      .select()
+      .single();
+    if (!error) return data;
+  }
+
+  // Fallback insert if violation occurred before attemptId resolved
+  const { data } = await supabase
+    .from('quiz_attempts')
+    .insert({
+      quiz_id: quizId || null,
+      quiz_title: quizTitle || repoFullName || 'Repo Quiz',
+      repo_full_name: repoFullName || '',
+      user_id: user.id,
+      user_email: (user.email || '').toLowerCase(),
+      user_name: profile?.full_name || user.user_metadata?.full_name || user.email,
+      status: 'terminated_cheating',
+      score,
+      total_questions: totalQuestions,
+      answers,
+      violation_reason: reason,
+      violation_events: [eventEntry],
+      completed_at: new Date().toISOString(),
+    })
+    .select()
+    .single();
+  return data || null;
+}
+
+export async function fetchAllQuizAttempts() {
+  const supabase = getSupabase();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .select('*')
+    .order('started_at', { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return data || [];
+}
+
+export function subscribeAdminUpdates({ onAttemptChange, onProfileChange }) {
+  const supabase = getSupabase();
+  if (!supabase) return () => {};
+
+  const channel = supabase
+    .channel('admin-realtime-monitor')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'quiz_attempts' },
+      (payload) => onAttemptChange?.(payload)
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'profiles' },
+      (payload) => onProfileChange?.(payload)
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}

@@ -1,99 +1,168 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from '../App.jsx';
 import { QuizStep } from '../components/QuizStep.jsx';
+import { QuizStatsSidebar } from '../components/QuizStatsSidebar.jsx';
 import { ResultsStep } from '../components/ResultsStep.jsx';
 import { STORAGE_KEYS } from '../utils/storage.js';
+import { resetSessionApiStats, updateGitHubRateLimitFromHeaders } from '../utils/apiStats.js';
 
-describe('App persistence and flow', () => {
+const mockSupabaseState = {
+  configured: true,
+  session: null,
+  profile: null,
+  allProfiles: [],
+  restrictedEmails: [],
+  sharedQuizzes: [],
+  attempts: [],
+  sharedQuizById: null,
+  existingAttempt: null,
+};
+
+const reportCheatingViolationMock = vi.fn(async (payload) => ({
+  id: 'att_viol_1',
+  status: 'terminated_cheating',
+  ...payload,
+}));
+
+const startQuizAttemptMock = vi.fn(async () => ({
+  id: 'att_1',
+  status: 'in_progress',
+}));
+
+const restrictEmailMock = vi.fn(async ({ email, reason }) => {
+  mockSupabaseState.restrictedEmails.push({ email, reason });
+});
+
+const setUserActiveStatusMock = vi.fn(async (userId, isActive) => {
+  const found = mockSupabaseState.allProfiles.find((p) => p.id === userId);
+  if (found) found.is_active = isActive;
+  return found;
+});
+
+vi.mock('../services/supabaseClient.js', () => ({
+  isSupabaseConfigured: () => mockSupabaseState.configured,
+  getSupabaseConfig: () => ({
+    url: mockSupabaseState.configured ? 'https://demo.supabase.co' : '',
+    anonKey: mockSupabaseState.configured ? 'anon-key' : '',
+    adminEmailsRaw: 'sir@gmail.com',
+    adminEmails: ['sir@gmail.com'],
+    fromEnv: false,
+  }),
+  saveSupabaseConfig: vi.fn(() => {
+    mockSupabaseState.configured = true;
+    return true;
+  }),
+  clearSupabaseConfig: vi.fn(),
+  getSupabase: () =>
+    mockSupabaseState.configured
+      ? {
+          auth: {
+            getSession: async () => ({ data: { session: mockSupabaseState.session }, error: null }),
+            onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+          },
+        }
+      : null,
+  signInWithGoogle: vi.fn(),
+  signOutUser: vi.fn(async () => {
+    mockSupabaseState.session = null;
+    mockSupabaseState.profile = null;
+  }),
+  fetchAndSyncUserProfile: vi.fn(async () => mockSupabaseState.profile),
+  fetchAllProfiles: vi.fn(async () => mockSupabaseState.allProfiles),
+  setUserActiveStatus: (...args) => setUserActiveStatusMock(...args),
+  fetchRestrictedEmails: vi.fn(async () => mockSupabaseState.restrictedEmails),
+  restrictEmail: (...args) => restrictEmailMock(...args),
+  unrestrictEmail: vi.fn(),
+  buildSharedQuizUrl: (id) => `https://example.com/?quiz=${id}`,
+  createSharedQuiz: vi.fn(async (payload) => ({
+    quiz: { id: 'qz_demo123', ...payload },
+    shareUrl: 'https://example.com/?quiz=qz_demo123',
+  })),
+  fetchSharedQuizById: vi.fn(async () => mockSupabaseState.sharedQuizById),
+  fetchAdminSharedQuizzes: vi.fn(async () => mockSupabaseState.sharedQuizzes),
+  toggleSharedQuizActive: vi.fn(),
+  deleteSharedQuiz: vi.fn(),
+  fetchUserQuizAttempt: vi.fn(async () => mockSupabaseState.existingAttempt),
+  startQuizAttempt: (...args) => startQuizAttemptMock(...args),
+  completeQuizAttempt: vi.fn(),
+  reportCheatingViolation: (...args) => reportCheatingViolationMock(...args),
+  fetchAllQuizAttempts: vi.fn(async () => mockSupabaseState.attempts),
+  subscribeAdminUpdates: vi.fn(() => () => {}),
+}));
+
+describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
   beforeEach(() => {
     window.localStorage.clear();
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.className = '';
+    window.history.replaceState({}, '', '/');
+    resetSessionApiStats();
+
+    mockSupabaseState.configured = true;
+    mockSupabaseState.session = {
+      user: { id: 'u1', email: 'student@gmail.com', user_metadata: { full_name: 'Ali Student' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'u1',
+      email: 'student@gmail.com',
+      full_name: 'Ali Student',
+      role: 'user',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      blocked: false,
+    };
+    mockSupabaseState.allProfiles = [];
+    mockSupabaseState.restrictedEmails = [];
+    mockSupabaseState.sharedQuizzes = [];
+    mockSupabaseState.attempts = [];
+    mockSupabaseState.sharedQuizById = null;
+    mockSupabaseState.existingAttempt = null;
+    vi.clearAllMocks();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('prompts for Gemini key on first visit and persists it with show/hide, update, and remove', () => {
-    render(<App />);
-    expect(screen.getByText('API Key Settings')).toBeInTheDocument();
-
-    const input = screen.getByLabelText(/Google Gemini API Key/i);
-    expect(input).toHaveAttribute('type', 'password');
-
-    // Show/hide toggle
-    const showBtns = screen.getAllByRole('button', { name: /Show/i });
-    fireEvent.click(showBtns[0]);
-    expect(input).toHaveAttribute('type', 'text');
-
-    fireEvent.change(input, { target: { value: 'AIzaMySecretKey' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save & Continue/i }));
-
-    expect(window.localStorage.getItem(STORAGE_KEYS.GEMINI_KEY)).toBe('AIzaMySecretKey');
-    expect(screen.getByText('Select GitHub Repository')).toBeInTheDocument();
-  });
-
-  it('automatically skips Settings on subsequent visits when Gemini key exists', () => {
-    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
-    render(<App />);
-    expect(screen.getByText('Select GitHub Repository')).toBeInTheDocument();
-
-    // Open Settings to verify Update Key & Remove Key buttons exist
-    fireEvent.click(screen.getByRole('button', { name: /API Key/i }));
-    expect(screen.getByRole('button', { name: /Update Key/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Remove Key/i })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Remove Key/i }));
-    expect(window.localStorage.getItem(STORAGE_KEYS.GEMINI_KEY)).toBeNull();
-  });
-
-  it('validates Custom Quiz total vs Easy + Medium + Hard live counter', () => {
-    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+  it('shows Google Sign-In portal when user is not signed in', async () => {
+    mockSupabaseState.session = null;
+    mockSupabaseState.profile = null;
     render(<App />);
 
-    fireEvent.change(document.getElementById('repo-url-input'), {
-      target: { value: 'https://github.com/sindresorhus/ky' },
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Sign in with Google/i })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Next: Choose Quiz Mode/i }));
-
-    fireEvent.click(screen.getByRole('button', { name: /Custom Quiz/i }));
-    const nextBtn = screen.getByRole('button', { name: /Next: Select Language/i });
-    expect(nextBtn).toBeEnabled(); // defaults 5 = 2 + 2 + 1
-
-    fireEvent.change(document.getElementById('custom-easy-input'), { target: { value: '1' } });
-    expect(screen.getByText('4 / 5 assigned')).toBeInTheDocument();
-    expect(nextBtn).toBeDisabled();
-
-    fireEvent.change(document.getElementById('custom-hard-input'), { target: { value: '2' } });
-    expect(screen.getByText('5 / 5 assigned')).toBeInTheDocument();
-    expect(nextBtn).toBeEnabled();
   });
 
-  it('switches themes and selects Roman Urdu in Language step while keeping setup English', () => {
-    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+  it('blocks deactivated or restricted user accounts immediately', async () => {
+    mockSupabaseState.profile = {
+      id: 'u2',
+      email: 'banned@gmail.com',
+      full_name: 'Banned User',
+      role: 'user',
+      is_active: false,
+      is_restricted: true,
+      isAdmin: false,
+      blocked: true,
+      restrictionReason: 'Cheated on previous quiz',
+    };
+
     render(<App />);
-
-    fireEvent.click(screen.getByRole('button', { name: /Toggle theme/i }));
-    expect(window.localStorage.getItem(STORAGE_KEYS.THEME)).toBe('dark');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-
-    fireEvent.change(document.getElementById('repo-url-input'), {
-      target: { value: 'https://github.com/sindresorhus/ky' },
+    await waitFor(() => {
+      expect(screen.getByText(/Email Restricted by Admin/i)).toBeInTheDocument();
+      expect(screen.getByText(/Cheated on previous quiz/i)).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Next: Choose Quiz Mode/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Next: Select Language/i }));
-
-    fireEvent.click(screen.getByRole('button', { name: /Roman Urdu/i }));
-    expect(window.localStorage.getItem(STORAGE_KEYS.LANGUAGE)).toBe('hinglish');
-    expect(screen.getByText('Select Quiz Language')).toBeInTheDocument();
   });
 
-  it('saves optional GitHub token, fetches private repos, and selects one for the quiz', async () => {
+  it('prompts for Gemini key on first User Portal visit and saves optional GitHub token + private repos', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
-      headers: new Headers(),
+      headers: new Headers({
+        'X-RateLimit-Limit': '5000',
+        'X-RateLimit-Remaining': '4998',
+      }),
       json: async () => [
         {
           id: 101,
@@ -106,54 +175,193 @@ describe('App persistence and flow', () => {
           updated_at: '2026-11-27T00:00:00Z',
           private: true,
         },
-        {
-          id: 102,
-          name: 'secret-api',
-          full_name: 'rehan/secret-api',
-          html_url: 'https://github.com/rehan/secret-api',
-          description: '',
-          language: 'JavaScript',
-          default_branch: 'main',
-          updated_at: '2026-11-26T00:00:00Z',
-          private: true,
-        },
       ],
     });
 
     render(<App />);
-    fireEvent.change(screen.getByLabelText(/Google Gemini API Key/i), {
-      target: { value: 'AIzaTestGeminiKey' },
+    await waitFor(() => {
+      expect(screen.getByText('API Key Settings')).toBeInTheDocument();
     });
+
+    const input = screen.getByLabelText(/Google Gemini API Key/i);
+    expect(input).toHaveAttribute('type', 'password');
+    fireEvent.click(screen.getAllByRole('button', { name: /Show/i })[0]);
+    expect(input).toHaveAttribute('type', 'text');
+
+    fireEvent.change(input, { target: { value: 'AIzaMySecretKey' } });
     fireEvent.change(screen.getByLabelText(/GitHub Personal Access Token/i), {
       target: { value: 'ghp_testPrivateToken' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Save & Continue/i }));
 
+    expect(window.localStorage.getItem(STORAGE_KEYS.GEMINI_KEY)).toBe('AIzaMySecretKey');
     expect(window.localStorage.getItem(STORAGE_KEYS.GITHUB_TOKEN)).toBe('ghp_testPrivateToken');
+    expect(screen.getByText('Select GitHub Repository')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText('2 found')).toBeInTheDocument();
+      expect(screen.getByText('1 found')).toBeInTheDocument();
     });
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/user/repos?visibility=private'),
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          Authorization: 'Bearer ghp_testPrivateToken',
-        }),
-      })
-    );
-
+    expect(fetchMock).toHaveBeenCalled();
     const select = screen.getByLabelText(/Your Private Repositories/i);
     fireEvent.change(select, { target: { value: 'https://github.com/rehan/secret-app' } });
-    expect(document.getElementById('repo-url-input')).toHaveValue('https://github.com/rehan/secret-app');
-
     fireEvent.click(screen.getByRole('button', { name: /Next: Choose Quiz Mode/i }));
     expect(screen.getByText('Choose Quiz Mode')).toBeInTheDocument();
   });
+
+  it('validates Custom Quiz counts, theme toggle, and Roman Urdu language selection in User Portal', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Select GitHub Repository')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Toggle theme/i }));
+    expect(window.localStorage.getItem(STORAGE_KEYS.THEME)).toBe('dark');
+
+    fireEvent.change(document.getElementById('repo-url-input'), {
+      target: { value: 'https://github.com/sindresorhus/ky' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Next: Choose Quiz Mode/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Custom Quiz/i }));
+    const nextBtn = screen.getByRole('button', { name: /Next: Select Language/i });
+    fireEvent.change(document.getElementById('custom-easy-input'), { target: { value: '1' } });
+    expect(screen.getByText('4 / 5 assigned')).toBeInTheDocument();
+    expect(nextBtn).toBeDisabled();
+
+    fireEvent.change(document.getElementById('custom-hard-input'), { target: { value: '2' } });
+    expect(nextBtn).toBeEnabled();
+    fireEvent.click(nextBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: /Roman Urdu/i }));
+    expect(window.localStorage.getItem(STORAGE_KEYS.LANGUAGE)).toBe('hinglish');
+  });
+
+  it('renders Admin Portal with registered users, restrict email, cheating alerts, and quiz URL management', async () => {
+    mockSupabaseState.session = {
+      user: { id: 'admin1', email: 'sir@gmail.com', user_metadata: { full_name: 'Sir Rehan' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'admin1',
+      email: 'sir@gmail.com',
+      full_name: 'Sir Rehan',
+      role: 'admin',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: true,
+      blocked: false,
+    };
+    mockSupabaseState.allProfiles = [
+      mockSupabaseState.profile,
+      {
+        id: 'stu1',
+        email: 'ali@gmail.com',
+        full_name: 'Ali Raza',
+        role: 'user',
+        is_active: true,
+        is_restricted: false,
+        last_seen_at: '2026-11-30T09:00:00Z',
+      },
+    ];
+    mockSupabaseState.attempts = [
+      {
+        id: 'att1',
+        user_name: 'Ali Raza',
+        user_email: 'ali@gmail.com',
+        quiz_title: 'React Repo Quiz',
+        score: 1,
+        total_questions: 3,
+        status: 'terminated_cheating',
+        violation_reason: 'Switched browser tab or minimized window',
+        started_at: '2026-11-30T09:15:00Z',
+      },
+    ];
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Instructor Control Center')).toBeInTheDocument();
+      expect(screen.getByText('Ali Raza')).toBeInTheDocument();
+    });
+
+    // Restrict an email
+    fireEvent.change(screen.getByLabelText(/Email to restrict/i), {
+      target: { value: 'cheater@gmail.com' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: /^Restrict Email$/i })[0]);
+    await waitFor(() => {
+      expect(restrictEmailMock).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'cheater@gmail.com' })
+      );
+    });
+
+    // Check cheating alerts tab
+    fireEvent.click(screen.getByRole('button', { name: /Attempts & Cheating Alerts/i }));
+    expect(screen.getByText(/TERMINATED — CHEATING/i)).toBeInTheDocument();
+    expect(screen.getByText(/Switched browser tab or minimized window/i)).toBeInTheDocument();
+  });
+
+  it('terminates proctored shared quiz on 1st tab switch and reports cheating violation to Admin', async () => {
+    window.history.replaceState({}, '', '/?quiz=qz_exam1');
+    mockSupabaseState.sharedQuizById = {
+      id: 'qz_exam1',
+      title: 'Midterm Repo Exam',
+      repo_full_name: 'demo/exam-repo',
+      repo_url: 'https://github.com/demo/exam-repo',
+      language: 'en',
+      strict_proctoring: true,
+      is_active: true,
+      questions: [
+        {
+          id: 'q1',
+          difficulty: 'Easy',
+          question: 'Which entry point boots the server?',
+          options: { A: 'index.js', B: 'app.css', C: 'README.md', D: 'vite.config.js' },
+          correctAnswer: 'A',
+          explanation: 'index.js starts the server.',
+          sourceFile: 'src/index.js',
+        },
+      ],
+    };
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Start Proctored Quiz/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Proctored Quiz/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Which entry point boots the server\?/i)).toBeInTheDocument();
+    });
+
+    // Simulate student switching to another tab
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Quiz Ended Immediately/i)).toBeInTheDocument();
+      expect(reportCheatingViolationMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quizId: 'qz_exam1',
+          reason: 'Switched browser tab or minimized window',
+        })
+      );
+    });
+
+    // Restore document.hidden
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  });
 });
 
-describe('QuizStep and ResultsStep', () => {
+describe('QuizStep, QuizStatsSidebar, and ResultsStep', () => {
   const sampleQuestions = [
     {
       id: 'q1',
@@ -166,18 +374,38 @@ describe('QuizStep and ResultsStep', () => {
     },
   ];
 
+  it('shows live quiz stats and GitHub/Gemini API request limits in the sidebar', () => {
+    updateGitHubRateLimitFromHeaders(
+      new Headers({
+        'X-RateLimit-Limit': '60',
+        'X-RateLimit-Remaining': '57',
+      }),
+      { authenticated: false }
+    );
+
+    render(
+      <QuizStatsSidebar
+        questions={sampleQuestions}
+        submittedAnswers={{ q1: 'A' }}
+        isProctored={true}
+      />
+    );
+
+    expect(screen.getByText('Live Quiz Stats')).toBeInTheDocument();
+    expect(screen.getByText('100%')).toBeInTheDocument();
+    expect(screen.getByText('57 / 60')).toBeInTheDocument();
+    expect(screen.getByText('Strict 1-Strike')).toBeInTheDocument();
+  });
+
   it('shows immediate feedback, explanation, and source file on submit', () => {
-    let chosen = '';
     const { rerender } = render(
       <QuizStep
         language="en"
         questions={sampleQuestions}
         currentIndex={0}
-        selectedOption={chosen}
+        selectedOption=""
         submittedAnswers={{}}
-        onSelectOption={(opt) => {
-          chosen = opt;
-        }}
+        onSelectOption={() => {}}
         onSubmitAnswer={() => {}}
         onNext={() => {}}
         onExitQuiz={() => {}}

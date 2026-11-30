@@ -1,4 +1,5 @@
 import { AppError, ERROR_CODES } from '../utils/errors.js';
+import { recordGeminiRequest } from '../utils/apiStats.js';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -250,6 +251,8 @@ export async function generateStructuredJson({
 
       if (res.ok) {
         const json = await res.json();
+        const totalTokens = Number(json?.usageMetadata?.totalTokenCount || 0);
+        recordGeminiRequest({ modelId: activeModel, success: true, tokens: totalTokens });
         const candidate = json?.candidates?.[0];
         const parts = candidate?.content?.parts || [];
         const rawText = parts.map((p) => p.text || '').join('').trim();
@@ -296,9 +299,11 @@ export async function generateStructuredJson({
       }
 
       if (res.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
+        recordGeminiRequest({ modelId: activeModel, success: false, rateLimited: true });
         throw new AppError(ERROR_CODES.GEMINI_RATE_LIMIT, apiMsg);
       }
 
+      recordGeminiRequest({ modelId: activeModel, success: false, rateLimited: false });
       throw new AppError(ERROR_CODES.GEMINI_MODEL_ERROR, apiMsg);
     }
   }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import { Header } from './components/Header.jsx';
 import { Stepper, STEP_ORDER } from './components/Stepper.jsx';
 import { SettingsStep } from './components/SettingsStep.jsx';
@@ -7,7 +8,11 @@ import { ModeStep } from './components/ModeStep.jsx';
 import { LanguageStep } from './components/LanguageStep.jsx';
 import { GenerateStep } from './components/GenerateStep.jsx';
 import { QuizStep } from './components/QuizStep.jsx';
+import { QuizStatsSidebar } from './components/QuizStatsSidebar.jsx';
 import { ResultsStep } from './components/ResultsStep.jsx';
+import { AuthStep } from './components/AuthStep.jsx';
+import { AdminPortal } from './components/AdminPortal.jsx';
+import { useQuizProctoring } from './hooks/useQuizProctoring.js';
 
 import {
   appendRepoQuestionHistory,
@@ -28,10 +33,34 @@ import {
 import { getFriendlyErrorMessage, AppError, ERROR_CODES } from './utils/errors.js';
 import { t } from './utils/i18n.js';
 import { parseGitHubRepoUrl } from './services/githubUrl.js';
+import {
+  fetchGitHubRateLimit,
+  fetchRepoMetadata,
+  fetchRepoTree,
+  fetchRepositoryFiles,
+} from './services/githubApi.js';
 import { filterRepositoryTree } from './services/fileFilter.js';
-import { fetchRepoMetadata, fetchRepoTree, fetchRepositoryFiles } from './services/githubApi.js';
 import { buildProjectMap } from './services/projectMapper.js';
 import { generateRepoQuiz } from './services/quizPipeline.js';
+import {
+  completeQuizAttempt,
+  fetchAndSyncUserProfile,
+  fetchSharedQuizById,
+  fetchUserQuizAttempt,
+  getSupabase,
+  isSupabaseConfigured,
+  reportCheatingViolation,
+  signOutUser,
+  startQuizAttempt,
+} from './services/supabaseClient.js';
+
+function getInitialQuizParam() {
+  try {
+    return new URLSearchParams(window.location.search).get('quiz') || '';
+  } catch {
+    return '';
+  }
+}
 
 export function App() {
   // Persistent user settings loaded from localStorage on startup
@@ -40,6 +69,24 @@ export function App() {
   const [selectedModel, setSelectedModel] = useState(() => getStoredGeminiModel());
   const [theme, setTheme] = useState(() => getInitialTheme());
   const [language, setLanguage] = useState(() => getStoredLanguage());
+
+  // Auth & Portal State
+  const [configVersion, setConfigVersion] = useState(0);
+  const [authLoading, setAuthLoading] = useState(() => isSupabaseConfigured());
+  const [session, setSession] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
+  const [authError, setAuthError] = useState('');
+  const [activePortal, setActivePortal] = useState('user');
+
+  // Shared Proctored Quiz URL state (?quiz=...)
+  const [pendingQuizId, setPendingQuizId] = useState(() => getInitialQuizParam());
+  const [sharedQuizLoading, setSharedQuizLoading] = useState(false);
+  const [sharedQuizError, setSharedQuizError] = useState('');
+  const [activeSharedQuiz, setActiveSharedQuiz] = useState(null);
+  const [activeAttemptId, setActiveAttemptId] = useState(null);
+  const [proctorStarted, setProctorStarted] = useState(false);
+  const [terminatedViolation, setTerminatedViolation] = useState('');
+  const [quizStartedAt, setQuizStartedAt] = useState(null);
 
   // Automatically skip Settings on return visits when a Gemini key is already saved
   const [currentStep, setCurrentStep] = useState(() =>
@@ -88,6 +135,248 @@ export function App() {
     };
   }, []);
 
+  const refreshGitHubRateLimit = useCallback(async () => {
+    try {
+      await fetchGitHubRateLimit({ token: githubToken });
+    } catch {
+      // Ignore silent background rate limit refresh errors
+    }
+  }, [githubToken]);
+
+  useEffect(() => {
+    refreshGitHubRateLimit();
+  }, [refreshGitHubRateLimit]);
+
+  // Sync Supabase auth session and user profile
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase) {
+      setAuthLoading(false);
+      setSession(null);
+      setUserProfile(null);
+      return;
+    }
+
+    let cancelled = false;
+    setAuthLoading(true);
+    setAuthError('');
+
+    const syncSession = async (nextSession) => {
+      if (cancelled) return;
+      setSession(nextSession);
+      if (!nextSession?.user) {
+        setUserProfile(null);
+        setAuthLoading(false);
+        return;
+      }
+
+      try {
+        const profile = await fetchAndSyncUserProfile(nextSession.user);
+        if (cancelled) return;
+        setUserProfile(profile);
+        if (profile?.isAdmin && !pendingQuizId) {
+          setActivePortal('admin');
+        } else {
+          setActivePortal('user');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAuthError(err?.message || 'Failed to load user profile.');
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
+      }
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (error && !cancelled) {
+          setAuthError(error.message);
+        }
+        return syncSession(data?.session || null);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAuthError(err?.message || 'Auth initialization failed.');
+          setAuthLoading(false);
+        }
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      syncSession(nextSession || null);
+    });
+
+    return () => {
+      cancelled = true;
+      subscription?.unsubscribe();
+    };
+  }, [configVersion, pendingQuizId]);
+
+  // Load shared quiz if ?quiz=... URL parameter is present
+  useEffect(() => {
+    if (!pendingQuizId || !session?.user || !userProfile || userProfile.blocked) {
+      return;
+    }
+
+    let cancelled = false;
+    setSharedQuizLoading(true);
+    setSharedQuizError('');
+    setActivePortal('user');
+
+    (async () => {
+      try {
+        const quiz = await fetchSharedQuizById(pendingQuizId);
+        if (cancelled) return;
+        if (!quiz || !quiz.is_active) {
+          setSharedQuizError('This quiz URL is invalid, expired, or has been closed by the Instructor.');
+          return;
+        }
+
+        const existingAttempt = await fetchUserQuizAttempt(quiz.id, session.user.id);
+        if (cancelled) return;
+
+        setActiveSharedQuiz(quiz);
+        setQuestions(Array.isArray(quiz.questions) ? quiz.questions : []);
+        setLanguage(quiz.language || 'en');
+        setRepoUrl(quiz.repo_url || quiz.repo_full_name || '');
+        setCurrentQuestionIndex(0);
+        setSelectedOption('');
+
+        if (existingAttempt?.status === 'terminated_cheating') {
+          setActiveAttemptId(existingAttempt.id);
+          setSubmittedAnswers(existingAttempt.answers || {});
+          setTerminatedViolation(
+            existingAttempt.violation_reason || 'Previous anti-cheat violation recorded'
+          );
+          setProctorStarted(true);
+          setCurrentStep('quiz');
+        } else if (existingAttempt?.status === 'completed') {
+          setActiveAttemptId(existingAttempt.id);
+          setSubmittedAnswers(existingAttempt.answers || {});
+          setTerminatedViolation('');
+          setProctorStarted(true);
+          setCurrentStep('results');
+        } else {
+          setSubmittedAnswers({});
+          setTerminatedViolation('');
+          setActiveAttemptId(existingAttempt?.id || null);
+          setProctorStarted(!quiz.strict_proctoring);
+          if (!quiz.strict_proctoring) {
+            setQuizStartedAt(Date.now());
+          }
+          setCurrentStep('quiz');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setSharedQuizError(err?.message || 'Failed to load shared quiz.');
+        }
+      } finally {
+        if (!cancelled) {
+          setSharedQuizLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingQuizId, session, userProfile]);
+
+  const computeScore = useCallback(
+    (ansMap) => questions.filter((q) => ansMap[q.id] === q.correctAnswer).length,
+    [questions]
+  );
+
+  // 1-Strike Anti-Cheat Proctoring Handler
+  const handleProctorViolation = useCallback(
+    async (reason) => {
+      setTerminatedViolation(reason);
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // Ignore fullscreen exit errors
+      }
+      try {
+        await reportCheatingViolation({
+          attemptId: activeAttemptId,
+          quizId: activeSharedQuiz?.id,
+          quizTitle: activeSharedQuiz?.title,
+          repoFullName: activeSharedQuiz?.repo_full_name,
+          user: session?.user,
+          profile: userProfile,
+          score: computeScore(submittedAnswers),
+          totalQuestions: questions.length,
+          answers: submittedAnswers,
+          reason,
+        });
+      } catch {
+        // Violation stays enforced in local state even if network glitches
+      }
+    },
+    [
+      activeAttemptId,
+      activeSharedQuiz,
+      computeScore,
+      questions.length,
+      session?.user,
+      submittedAnswers,
+      userProfile,
+    ]
+  );
+
+  const isProctoredQuiz = Boolean(activeSharedQuiz?.strict_proctoring);
+  const proctoringEnabled =
+    activePortal === 'user' &&
+    currentStep === 'quiz' &&
+    isProctoredQuiz &&
+    proctorStarted &&
+    !terminatedViolation &&
+    questions.length > 0;
+
+  useQuizProctoring({
+    enabled: proctoringEnabled,
+    requireFullscreenExitCheck: true,
+    onViolation: handleProctorViolation,
+  });
+
+  const handleStartProctoredQuiz = async () => {
+    try {
+      if (document.documentElement?.requestFullscreen) {
+        await document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } catch {
+      // Headless / mobile fallback
+    }
+
+    try {
+      if (!activeAttemptId && activeSharedQuiz && session?.user) {
+        const attempt = await startQuizAttempt({
+          quizId: activeSharedQuiz.id,
+          quizTitle: activeSharedQuiz.title,
+          repoFullName: activeSharedQuiz.repo_full_name,
+          user: session.user,
+          profile: userProfile,
+          totalQuestions: questions.length,
+        });
+        if (attempt?.id) {
+          setActiveAttemptId(attempt.id);
+        }
+      }
+    } catch {
+      // Continue cleanly; reportCheatingViolation also supports fallback insert
+    }
+
+    setQuizStartedAt(Date.now());
+    setProctorStarted(true);
+  };
+
   const handleToggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
@@ -124,6 +413,29 @@ export function App() {
     setSelectedModel(modelId);
   };
 
+  const handleSignOut = async () => {
+    await signOutUser();
+    setSession(null);
+    setUserProfile(null);
+    setActivePortal('user');
+  };
+
+  const clearSharedQuizUrlParam = () => {
+    setPendingQuizId('');
+    setActiveSharedQuiz(null);
+    setActiveAttemptId(null);
+    setTerminatedViolation('');
+    setProctorStarted(false);
+    setSharedQuizError('');
+    try {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('quiz');
+      window.history.replaceState({}, '', cleanUrl.toString());
+    } catch {
+      // Ignore history errors
+    }
+  };
+
   const getDesiredCounts = () => {
     if (mode === 'quick') {
       return { Easy: 1, Medium: 1, Hard: 1 };
@@ -145,6 +457,10 @@ export function App() {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    setActiveSharedQuiz(null);
+    setActiveAttemptId(null);
+    setTerminatedViolation('');
+    setProctorStarted(false);
     setCurrentStep('generate');
     setIsRunning(true);
     setGenerationError('');
@@ -251,6 +567,7 @@ export function App() {
 
       appendRepoQuestionHistory(builtMap.repoInfo.fullName, quizResult.questions);
       setQuestions(quizResult.questions);
+      setQuizStartedAt(Date.now());
       setIsRunning(false);
       setCurrentStep('quiz');
     } catch (err) {
@@ -276,30 +593,52 @@ export function App() {
     }));
   };
 
-  const handleNextQuestion = () => {
+  const handleNextQuestion = async () => {
     if (currentQuestionIndex < questions.length - 1) {
       const nextIdx = currentQuestionIndex + 1;
       const nextQ = questions[nextIdx];
       setCurrentQuestionIndex(nextIdx);
       setSelectedOption(submittedAnswers[nextQ?.id] || '');
     } else {
+      if (activeAttemptId) {
+        try {
+          await completeQuizAttempt({
+            attemptId: activeAttemptId,
+            score: computeScore(submittedAnswers),
+            totalQuestions: questions.length,
+            answers: submittedAnswers,
+          });
+        } catch {
+          // Ignore network glitches on result completion
+        }
+      }
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // Ignore fullscreen exit
+      }
       setCurrentStep('results');
     }
   };
 
   const handleRetakeQuiz = () => {
+    if (isProctoredQuiz) return;
     setSubmittedAnswers({});
     setSelectedOption('');
     setCurrentQuestionIndex(0);
+    setQuizStartedAt(Date.now());
     setCurrentStep('quiz');
   };
 
   const handleGenerateNewQuiz = () => {
+    clearSharedQuizUrlParam();
     setQuestions([]);
     setSubmittedAnswers({});
     setSelectedOption('');
     setCurrentQuestionIndex(0);
-    setCurrentStep('repo');
+    setCurrentStep(geminiKey ? 'repo' : 'settings');
   };
 
   const maxReachableIndex = (() => {
@@ -312,117 +651,226 @@ export function App() {
     return STEP_ORDER.indexOf('settings');
   })();
 
+  const isAuthenticated = Boolean(session?.user && userProfile && !userProfile.blocked);
+  const isAdmin = Boolean(userProfile?.isAdmin);
+  const showQuizSidebar =
+    isAuthenticated && activePortal === 'user' && currentStep === 'quiz' && !sharedQuizError;
+
+  const lockNav = isRunning || proctoringEnabled;
+
   return (
     <div className="app-shell">
       <Header
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onOpenSettings={() => {
-          if (!isRunning) setCurrentStep('settings');
+          if (!lockNav) {
+            setActivePortal('user');
+            setCurrentStep('settings');
+          }
         }}
         onLogoClick={() => {
-          if (!isRunning) setCurrentStep(geminiKey ? 'repo' : 'settings');
+          if (!lockNav) {
+            setActivePortal(isAdmin ? 'admin' : 'user');
+            setCurrentStep(geminiKey ? 'repo' : 'settings');
+          }
         }}
+        user={isAuthenticated ? session.user : null}
+        isAdmin={isAdmin}
+        activePortal={activePortal}
+        onSwitchPortal={(portal) => {
+          if (lockNav) return;
+          if (portal === 'admin' && isAdmin) {
+            setActivePortal('admin');
+          } else {
+            setActivePortal('user');
+          }
+        }}
+        onSignOut={session?.user ? handleSignOut : null}
+        lockNavigation={lockNav}
       />
 
       <main className="app-main">
-        <div className="container">
-          <Stepper
-            currentStep={currentStep}
-            maxReachableIndex={maxReachableIndex}
-            onSelectStep={(step) => {
-              if (!isRunning) setCurrentStep(step);
-            }}
-            language="en"
-          />
-
-          {currentStep === 'settings' && (
-            <SettingsStep
-              language="en"
-              geminiKey={geminiKey}
-              githubToken={githubToken}
-              selectedModel={selectedModel}
-              onSaveGeminiKey={handleSaveGeminiKey}
-              onRemoveGeminiKey={handleRemoveGeminiKey}
-              onSaveGithubToken={handleSaveGithubToken}
-              onRemoveGithubToken={handleRemoveGithubToken}
-              onSelectModel={handleSelectModel}
-              onContinue={() => setCurrentStep('repo')}
+        <div className={`container ${showQuizSidebar ? 'container-wide' : ''}`}>
+          {authLoading ? (
+            <section className="card" style={{ maxWidth: '520px', margin: '24px auto', textAlign: 'center' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)' }}>
+                <Loader2 size={20} className="spin" />
+                <span>Verifying Google session...</span>
+              </div>
+            </section>
+          ) : !isAuthenticated ? (
+            <AuthStep
+              authError={authError}
+              blockedProfile={userProfile?.blocked ? userProfile : null}
+              isSharedQuizPending={Boolean(pendingQuizId)}
+              onSignOut={handleSignOut}
+              onConfigSaved={() => setConfigVersion((v) => v + 1)}
             />
-          )}
-
-          {currentStep === 'repo' && (
-            <RepoStep
-              language="en"
-              repoUrl={repoUrl}
-              onChangeRepoUrl={setRepoUrl}
-              githubToken={githubToken}
-              onGoSettings={() => setCurrentStep('settings')}
-              onBack={() => setCurrentStep('settings')}
-              onContinue={() => setCurrentStep('mode')}
+          ) : activePortal === 'admin' && isAdmin ? (
+            <AdminPortal
+              currentUser={session.user}
+              onRefreshGitHubLimit={refreshGitHubRateLimit}
+              onGoToGenerator={() => {
+                clearSharedQuizUrlParam();
+                setActivePortal('user');
+                setCurrentStep(geminiKey ? 'repo' : 'settings');
+              }}
             />
-          )}
+          ) : sharedQuizLoading ? (
+            <section className="card" style={{ maxWidth: '520px', margin: '24px auto', textAlign: 'center' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)' }}>
+                <Loader2 size={20} className="spin" />
+                <span>Loading assigned quiz...</span>
+              </div>
+            </section>
+          ) : sharedQuizError ? (
+            <section className="card" style={{ maxWidth: '580px', margin: '24px auto' }}>
+              <div className="section-stack">
+                <div className="alert alert-danger" role="alert">
+                  <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{sharedQuizError}</span>
+                </div>
+                <div>
+                  <button type="button" className="btn btn-primary" onClick={handleGenerateNewQuiz}>
+                    Go to User Portal
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <>
+              {!activeSharedQuiz && (
+                <Stepper
+                  currentStep={currentStep}
+                  maxReachableIndex={maxReachableIndex}
+                  onSelectStep={(step) => {
+                    if (!lockNav) setCurrentStep(step);
+                  }}
+                  language="en"
+                />
+              )}
 
-          {currentStep === 'mode' && (
-            <ModeStep
-              language="en"
-              mode={mode}
-              customTotal={customTotal}
-              customCounts={customCounts}
-              onSelectMode={setMode}
-              onChangeCustomTotal={setCustomTotal}
-              onChangeCustomCounts={setCustomCounts}
-              onBack={() => setCurrentStep('repo')}
-              onContinue={() => setCurrentStep('language')}
-            />
-          )}
+              {currentStep === 'settings' && (
+                <SettingsStep
+                  language="en"
+                  geminiKey={geminiKey}
+                  githubToken={githubToken}
+                  selectedModel={selectedModel}
+                  onSaveGeminiKey={handleSaveGeminiKey}
+                  onRemoveGeminiKey={handleRemoveGeminiKey}
+                  onSaveGithubToken={handleSaveGithubToken}
+                  onRemoveGithubToken={handleRemoveGithubToken}
+                  onSelectModel={handleSelectModel}
+                  onContinue={() => setCurrentStep('repo')}
+                />
+              )}
 
-          {currentStep === 'language' && (
-            <LanguageStep
-              language={language}
-              onSelectLanguage={handleSelectLanguage}
-              onBack={() => setCurrentStep('mode')}
-              onGenerate={startGeneration}
-            />
-          )}
+              {currentStep === 'repo' && (
+                <RepoStep
+                  language="en"
+                  repoUrl={repoUrl}
+                  onChangeRepoUrl={setRepoUrl}
+                  githubToken={githubToken}
+                  onGoSettings={() => setCurrentStep('settings')}
+                  onBack={() => setCurrentStep('settings')}
+                  onContinue={() => setCurrentStep('mode')}
+                />
+              )}
 
-          {currentStep === 'generate' && (
-            <GenerateStep
-              language={language}
-              progress={progress}
-              error={generationError}
-              isRunning={isRunning}
-              onCancel={handleCancelGeneration}
-              onRetry={startGeneration}
-              onGoSettings={() => setCurrentStep('settings')}
-              onGoRepo={() => setCurrentStep('repo')}
-            />
-          )}
+              {currentStep === 'mode' && (
+                <ModeStep
+                  language="en"
+                  mode={mode}
+                  customTotal={customTotal}
+                  customCounts={customCounts}
+                  onSelectMode={setMode}
+                  onChangeCustomTotal={setCustomTotal}
+                  onChangeCustomCounts={setCustomCounts}
+                  onBack={() => setCurrentStep('repo')}
+                  onContinue={() => setCurrentStep('language')}
+                />
+              )}
 
-          {currentStep === 'quiz' && (
-            <QuizStep
-              language={language}
-              questions={questions}
-              currentIndex={currentQuestionIndex}
-              selectedOption={selectedOption}
-              submittedAnswers={submittedAnswers}
-              onSelectOption={setSelectedOption}
-              onSubmitAnswer={handleSubmitAnswer}
-              onNext={handleNextQuestion}
-              onExitQuiz={handleGenerateNewQuiz}
-            />
-          )}
+              {currentStep === 'language' && (
+                <LanguageStep
+                  language={language}
+                  onSelectLanguage={handleSelectLanguage}
+                  onBack={() => setCurrentStep('mode')}
+                  onGenerate={startGeneration}
+                />
+              )}
 
-          {currentStep === 'results' && (
-            <ResultsStep
-              language={language}
-              repoFullName={projectMap?.repoInfo?.fullName || repoUrl}
-              repoUrl={projectMap?.repoInfo?.canonicalUrl || repoUrl}
-              questions={questions}
-              submittedAnswers={submittedAnswers}
-              onRetakeQuiz={handleRetakeQuiz}
-              onGenerateNewQuiz={handleGenerateNewQuiz}
-            />
+              {currentStep === 'generate' && (
+                <GenerateStep
+                  language={language}
+                  progress={progress}
+                  error={generationError}
+                  isRunning={isRunning}
+                  onCancel={handleCancelGeneration}
+                  onRetry={startGeneration}
+                  onGoSettings={() => setCurrentStep('settings')}
+                  onGoRepo={() => setCurrentStep('repo')}
+                />
+              )}
+
+              {currentStep === 'quiz' && (
+                <div className="quiz-layout-grid">
+                  <QuizStep
+                    language={language}
+                    questions={questions}
+                    currentIndex={currentQuestionIndex}
+                    selectedOption={selectedOption}
+                    submittedAnswers={submittedAnswers}
+                    onSelectOption={setSelectedOption}
+                    onSubmitAnswer={handleSubmitAnswer}
+                    onNext={handleNextQuestion}
+                    onExitQuiz={handleGenerateNewQuiz}
+                    isProctored={isProctoredQuiz}
+                    proctorStarted={proctorStarted}
+                    onStartProctoredQuiz={handleStartProctoredQuiz}
+                    terminatedViolation={terminatedViolation}
+                    quizTitle={activeSharedQuiz?.title || ''}
+                    repoFullName={
+                      activeSharedQuiz?.repo_full_name || projectMap?.repoInfo?.fullName || repoUrl
+                    }
+                    repoUrl={
+                      activeSharedQuiz?.repo_url || projectMap?.repoInfo?.canonicalUrl || repoUrl
+                    }
+                    isAdmin={isAdmin}
+                    user={session.user}
+                  />
+
+                  <QuizStatsSidebar
+                    questions={questions}
+                    submittedAnswers={submittedAnswers}
+                    isProctored={isProctoredQuiz}
+                    violationsCount={terminatedViolation ? 1 : 0}
+                    quizStartedAt={quizStartedAt}
+                    onRefreshGitHubLimit={refreshGitHubRateLimit}
+                  />
+                </div>
+              )}
+
+              {currentStep === 'results' && (
+                <ResultsStep
+                  language={language}
+                  repoFullName={
+                    activeSharedQuiz?.repo_full_name || projectMap?.repoInfo?.fullName || repoUrl
+                  }
+                  repoUrl={
+                    activeSharedQuiz?.repo_url || projectMap?.repoInfo?.canonicalUrl || repoUrl
+                  }
+                  questions={questions}
+                  submittedAnswers={submittedAnswers}
+                  onRetakeQuiz={handleRetakeQuiz}
+                  onGenerateNewQuiz={handleGenerateNewQuiz}
+                  isProctored={isProctoredQuiz}
+                  isAdmin={isAdmin}
+                  user={session.user}
+                />
+              )}
+            </>
           )}
         </div>
       </main>
