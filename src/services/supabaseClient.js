@@ -1,6 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 
 const SUPABASE_CONFIG_KEY = 'rqg_supabase_config';
+const DEFAULT_SUPABASE_URL = 'https://prgeehgylgxyqutphzvj.supabase.co';
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_WzMuUJDrHsQfn-heu9Up_Q_xlNMhP8g';
+const DEFAULT_ADMIN_EMAILS = 'sahurehan2032@gmail.com';
 let cachedClient = null;
 let cachedSignature = '';
 
@@ -21,9 +24,9 @@ export function getSupabaseConfig() {
   const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
   const envAdmins = (import.meta.env.VITE_ADMIN_EMAILS || '').trim();
 
-  const url = envUrl || (stored.url || '').trim();
-  const anonKey = envKey || (stored.anonKey || '').trim();
-  const adminEmailsRaw = envAdmins || (stored.adminEmails || '').trim();
+  const url = envUrl || (stored.url || '').trim() || DEFAULT_SUPABASE_URL;
+  const anonKey = envKey || (stored.anonKey || '').trim() || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+  const adminEmailsRaw = envAdmins || (stored.adminEmails || '').trim() || DEFAULT_ADMIN_EMAILS;
 
   const adminEmails = adminEmailsRaw
     .split(',')
@@ -35,7 +38,7 @@ export function getSupabaseConfig() {
     anonKey,
     adminEmailsRaw,
     adminEmails,
-    fromEnv: Boolean(envUrl && envKey),
+    fromEnv: Boolean((envUrl && envKey) || (DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_PUBLISHABLE_KEY)),
   };
 }
 

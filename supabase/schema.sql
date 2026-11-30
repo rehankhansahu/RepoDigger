@@ -1,7 +1,8 @@
 -- ============================================================================
 -- Repo Quiz Generator — Supabase PostgreSQL Schema & Row Level Security (RLS)
--- Run this entire script in your Supabase Project -> SQL Editor.
 -- ============================================================================
+
+create schema if not exists private;
 
 -- 1. User Profiles Table (automatically populated on Google Sign-In)
 create table if not exists public.profiles (
@@ -58,48 +59,61 @@ create table if not exists public.quiz_attempts (
   completed_at timestamptz
 );
 
--- Helper function: checks whether the current signed-in user is an admin
-create or replace function public.is_admin()
+-- Performance indexes
+create index if not exists idx_shared_quizzes_created_by on public.shared_quizzes(created_by);
+create index if not exists idx_quiz_attempts_quiz_id on public.quiz_attempts(quiz_id);
+create index if not exists idx_quiz_attempts_user_id on public.quiz_attempts(user_id);
+create index if not exists idx_quiz_attempts_started_at on public.quiz_attempts(started_at desc);
+
+-- Private helper: checks whether current authenticated user is an active, unrestricted admin
+create or replace function private.is_admin()
 returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
-  select exists (
+  select (select auth.uid()) is not null and exists (
     select 1
     from public.profiles
-    where id = auth.uid()
+    where id = (select auth.uid())
       and role = 'admin'
       and is_active = true
       and is_restricted = false
   );
 $$;
 
+grant usage on schema private to authenticated;
+grant execute on function private.is_admin() to authenticated;
+revoke all on function private.is_admin() from public, anon;
+
 -- Trigger function: creates/updates public.profiles when a user signs in via Google OAuth
-create or replace function public.handle_auth_user_upsert()
+create or replace function private.handle_auth_user_upsert()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_email text;
   v_name text;
   v_avatar text;
   v_restricted boolean;
+  v_role text;
 begin
   v_email := lower(coalesce(new.email, ''));
   v_name := coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', split_part(v_email, '@', 1));
   v_avatar := coalesce(new.raw_user_meta_data ->> 'avatar_url', new.raw_user_meta_data ->> 'picture', '');
   select exists (select 1 from public.restricted_emails where lower(email) = v_email) into v_restricted;
+  v_role := case when v_email = 'sahurehan2032@gmail.com' then 'admin' else 'user' end;
 
-  insert into public.profiles (id, email, full_name, avatar_url, is_restricted, last_seen_at)
-  values (new.id, v_email, v_name, v_avatar, coalesce(v_restricted, false), now())
+  insert into public.profiles (id, email, full_name, avatar_url, role, is_restricted, last_seen_at)
+  values (new.id, v_email, v_name, v_avatar, v_role, coalesce(v_restricted, false), now())
   on conflict (id) do update set
     email = excluded.email,
     full_name = coalesce(nullif(excluded.full_name, ''), public.profiles.full_name),
     avatar_url = coalesce(nullif(excluded.avatar_url, ''), public.profiles.avatar_url),
+    role = case when v_email = 'sahurehan2032@gmail.com' then 'admin' else public.profiles.role end,
     is_restricted = public.profiles.is_restricted or coalesce(v_restricted, false),
     last_seen_at = now();
 
@@ -107,10 +121,36 @@ begin
 end;
 $$;
 
+revoke all on function private.handle_auth_user_upsert() from public, anon, authenticated;
+
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert or update on auth.users
-  for each row execute function public.handle_auth_user_upsert();
+  for each row execute function private.handle_auth_user_upsert();
+
+-- Guard trigger: prevents non-admins from escalating their own role or clearing deactivation/restriction
+create or replace function private.guard_profile_privilege_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not private.is_admin() then
+    new.role := old.role;
+    new.is_active := old.is_active;
+    new.is_restricted := old.is_restricted;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.guard_profile_privilege_columns() from public, anon, authenticated;
+
+drop trigger if exists trg_guard_profile_privilege_columns on public.profiles;
+create trigger trg_guard_profile_privilege_columns
+  before update on public.profiles
+  for each row execute function private.guard_profile_privilege_columns();
 
 -- Enable Row Level Security (RLS)
 alter table public.profiles enable row level security;
@@ -122,42 +162,52 @@ alter table public.quiz_attempts enable row level security;
 drop policy if exists "Users read own profile or admin reads all" on public.profiles;
 create policy "Users read own profile or admin reads all"
   on public.profiles for select
-  using (auth.uid() = id or public.is_admin());
+  to authenticated
+  using ((select auth.uid()) = id or private.is_admin());
 
 drop policy if exists "Users insert own profile" on public.profiles;
 create policy "Users insert own profile"
   on public.profiles for insert
-  with check (auth.uid() = id);
+  to authenticated
+  with check (
+    (select auth.uid()) = id
+    and (role = 'user' or lower(email) = 'sahurehan2032@gmail.com')
+    and is_active = true
+  );
 
 drop policy if exists "Users update own profile or admin updates all" on public.profiles;
 create policy "Users update own profile or admin updates all"
   on public.profiles for update
-  using (auth.uid() = id or public.is_admin());
+  to authenticated
+  using ((select auth.uid()) = id or private.is_admin())
+  with check ((select auth.uid()) = id or private.is_admin());
 
 -- Restricted Emails Policies
 drop policy if exists "Users check own email restriction or admin reads all" on public.restricted_emails;
 create policy "Users check own email restriction or admin reads all"
   on public.restricted_emails for select
-  using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')) or public.is_admin());
+  to authenticated
+  using (lower(email) = lower(coalesce((select auth.jwt()) ->> 'email', '')) or private.is_admin());
 
 drop policy if exists "Admins manage restricted emails" on public.restricted_emails;
 create policy "Admins manage restricted emails"
   on public.restricted_emails for all
-  using (public.is_admin())
-  with check (public.is_admin());
+  to authenticated
+  using (private.is_admin())
+  with check (private.is_admin());
 
 -- Shared Quizzes Policies
 drop policy if exists "Authenticated active users read active shared quizzes" on public.shared_quizzes;
 create policy "Authenticated active users read active shared quizzes"
   on public.shared_quizzes for select
+  to authenticated
   using (
-    public.is_admin()
+    private.is_admin()
     or (
       is_active = true
-      and auth.uid() is not null
       and exists (
         select 1 from public.profiles p
-        where p.id = auth.uid() and p.is_active = true and p.is_restricted = false
+        where p.id = (select auth.uid()) and p.is_active = true and p.is_restricted = false
       )
     )
   );
@@ -165,34 +215,49 @@ create policy "Authenticated active users read active shared quizzes"
 drop policy if exists "Admins manage shared quizzes" on public.shared_quizzes;
 create policy "Admins manage shared quizzes"
   on public.shared_quizzes for all
-  using (public.is_admin())
-  with check (public.is_admin());
+  to authenticated
+  using (private.is_admin())
+  with check (private.is_admin());
 
 -- Quiz Attempts Policies
 drop policy if exists "Students read own attempts and admins read all" on public.quiz_attempts;
 create policy "Students read own attempts and admins read all"
   on public.quiz_attempts for select
-  using (auth.uid() = user_id or public.is_admin());
+  to authenticated
+  using ((select auth.uid()) = user_id or private.is_admin());
 
 drop policy if exists "Students insert own attempts" on public.quiz_attempts;
 create policy "Students insert own attempts"
   on public.quiz_attempts for insert
-  with check (auth.uid() = user_id);
+  to authenticated
+  with check ((select auth.uid()) = user_id);
 
-drop policy if exists "Students update own attempts" on public.quiz_attempts;
-create policy "Students update own attempts"
+drop policy if exists "Students update own active attempts or admin updates" on public.quiz_attempts;
+create policy "Students update own active attempts or admin updates"
   on public.quiz_attempts for update
-  using (auth.uid() = user_id or public.is_admin());
+  to authenticated
+  using (
+    private.is_admin()
+    or ((select auth.uid()) = user_id and status <> 'terminated_cheating')
+  )
+  with check (
+    private.is_admin()
+    or (select auth.uid()) = user_id
+  );
 
 -- Enable Realtime for Admin live monitoring (attempts/cheating alerts & user registrations)
-alter publication supabase_realtime add table public.quiz_attempts;
-alter publication supabase_realtime add table public.profiles;
-
--- ============================================================================
--- IMPORTANT: After your Admin account signs in with Google the first time,
--- run this SQL (replace with your Gmail) to grant Admin role in the database:
---
---   update public.profiles
---   set role = 'admin', is_active = true, is_restricted = false
---   where lower(email) = lower('YOUR_ADMIN_GMAIL@gmail.com');
--- ============================================================================
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'quiz_attempts'
+  ) then
+    alter publication supabase_realtime add table public.quiz_attempts;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'profiles'
+  ) then
+    alter publication supabase_realtime add table public.profiles;
+  end if;
+end $$;
