@@ -1,5 +1,5 @@
 {
-  "name": "repo-quiz-generator",
+  "name": "repodigger",
   "private": true,
   "version": "1.0.0",
   "description": "Generate grounded multiple-choice quizzes from any GitHub repository using the Google Gemini API.",
