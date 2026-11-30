@@ -34,6 +34,8 @@ create table if not exists public.shared_quizzes (
   language text not null default 'en',
   questions jsonb not null,
   strict_proctoring boolean not null default true,
+  assigned_emails text[] not null default '{}'::text[],
+  time_limit_minutes integer,
   is_active boolean not null default true,
   created_by uuid references auth.users(id) on delete set null,
   created_by_email text,
@@ -53,6 +55,9 @@ create table if not exists public.quiz_attempts (
   score integer not null default 0,
   total_questions integer not null default 0,
   answers jsonb not null default '{}'::jsonb,
+  questions_snapshot jsonb not null default '[]'::jsonb,
+  time_limit_minutes integer,
+  timed_out boolean not null default false,
   violation_reason text,
   violation_events jsonb not null default '[]'::jsonb,
   started_at timestamptz not null default now(),
@@ -61,6 +66,7 @@ create table if not exists public.quiz_attempts (
 
 -- Performance indexes
 create index if not exists idx_shared_quizzes_created_by on public.shared_quizzes(created_by);
+create index if not exists idx_shared_quizzes_assigned_emails on public.shared_quizzes using gin (assigned_emails);
 create index if not exists idx_quiz_attempts_quiz_id on public.quiz_attempts(quiz_id);
 create index if not exists idx_quiz_attempts_user_id on public.quiz_attempts(user_id);
 create index if not exists idx_quiz_attempts_started_at on public.quiz_attempts(started_at desc);
@@ -244,6 +250,12 @@ create policy "Students update own active attempts or admin updates"
     private.is_admin()
     or (select auth.uid()) = user_id
   );
+
+drop policy if exists "Admins delete attempts" on public.quiz_attempts;
+create policy "Admins delete attempts"
+  on public.quiz_attempts for delete
+  to authenticated
+  using (private.is_admin());
 
 -- Enable Realtime for Admin live monitoring (attempts/cheating alerts & user registrations)
 do $$

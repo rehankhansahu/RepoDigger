@@ -23,19 +23,34 @@ export function QuizStatsSidebar({
   isProctored = false,
   violationsCount = 0,
   quizStartedAt = null,
+  timeLimitMinutes = null,
+  onTimeExpired,
   onRefreshGitHubLimit,
 }) {
   const apiStats = useApiStats();
   const [elapsedSec, setElapsedSec] = useState(0);
   const [refreshingLimit, setRefreshingLimit] = useState(false);
 
+  const totalLimitSeconds =
+    timeLimitMinutes && Number(timeLimitMinutes) > 0 ? Math.round(Number(timeLimitMinutes) * 60) : null;
+
   useEffect(() => {
     const start = quizStartedAt || Date.now();
-    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - start) / 1000)));
+    const tick = () => {
+      const nextElapsed = Math.max(0, Math.floor((Date.now() - start) / 1000));
+      setElapsedSec(nextElapsed);
+      if (totalLimitSeconds !== null && nextElapsed >= totalLimitSeconds) {
+        onTimeExpired?.();
+      }
+    };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [quizStartedAt]);
+  }, [quizStartedAt, totalLimitSeconds, onTimeExpired]);
+
+  const remainingSec =
+    totalLimitSeconds !== null ? Math.max(0, totalLimitSeconds - elapsedSec) : null;
+  const isLowTime = remainingSec !== null && remainingSec <= 60;
 
   const total = questions.length;
   const answeredList = questions.filter((q) => Boolean(submittedAnswers[q.id]));
@@ -85,9 +100,13 @@ export function QuizStatsSidebar({
             <Activity size={16} />
             <span>Live Quiz Stats</span>
           </div>
-          <span className="badge badge-blue">
+          <span className={`badge ${isLowTime ? 'badge-hard' : 'badge-blue'}`}>
             <Clock size={12} />
-            <span>{formatElapsed(elapsedSec)}</span>
+            <span>
+              {remainingSec !== null
+                ? `${formatElapsed(remainingSec)} left`
+                : formatElapsed(elapsedSec)}
+            </span>
           </span>
         </div>
 

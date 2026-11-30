@@ -5,12 +5,17 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Cpu,
+  Download,
   ExternalLink,
+  Eye,
+  FileCode2,
   Github,
   Link2,
   Loader2,
+  Mail,
   Plus,
   RefreshCw,
   Search,
@@ -20,9 +25,12 @@ import {
   UserCheck,
   UserX,
   Users,
+  X,
+  XCircle,
 } from 'lucide-react';
 import {
   buildSharedQuizUrl,
+  deleteQuizAttempt,
   deleteSharedQuiz,
   fetchAdminSharedQuizzes,
   fetchAllProfiles,
@@ -37,6 +45,63 @@ import {
   unrestrictEmail,
 } from '../services/supabaseClient.js';
 import { useApiStats } from '../utils/apiStats.js';
+
+export function buildAttemptReportText(attempt, questions = []) {
+  const qs = Array.isArray(questions) ? questions : [];
+  const answers = attempt?.answers || {};
+  const lines = [
+    '============================================================',
+    'REPODIGGER - STUDENT ATTEMPT REPORT',
+    '============================================================',
+    `Student Name   : ${attempt?.user_name || 'N/A'}`,
+    `Student Email  : ${attempt?.user_email || 'N/A'}`,
+    `Quiz Title     : ${attempt?.quiz_title || attempt?.repo_full_name || 'Quiz'}`,
+    `Repository     : ${attempt?.repo_full_name || 'N/A'}`,
+    `Status         : ${attempt?.status || 'N/A'}${attempt?.timed_out ? ' (Time Expired)' : ''}`,
+    `Score          : ${attempt?.score ?? 0} / ${attempt?.total_questions ?? qs.length}`,
+    `Started At     : ${attempt?.started_at ? new Date(attempt.started_at).toLocaleString() : 'N/A'}`,
+    `Completed At   : ${attempt?.completed_at ? new Date(attempt.completed_at).toLocaleString() : 'N/A'}`,
+  ];
+
+  if (attempt?.violation_reason) {
+    lines.push(`Violation      : ${attempt.violation_reason}`);
+  }
+
+  lines.push('', '------------------------------------------------------------', 'QUESTIONS, OPTIONS & STUDENT ANSWERS', '------------------------------------------------------------');
+
+  if (qs.length === 0) {
+    lines.push('No question snapshot stored for this attempt.');
+  } else {
+    qs.forEach((q, idx) => {
+      const userChoice = answers[q.id];
+      const isCorrect = userChoice === q.correctAnswer;
+      lines.push('');
+      lines.push(`Q${idx + 1}. [${q.difficulty || 'N/A'}] ${q.question}`);
+      if (q.codeSnippet) {
+        lines.push('Code:');
+        lines.push(q.codeSnippet);
+      }
+      for (const key of ['A', 'B', 'C', 'D']) {
+        lines.push(`  ${key}. ${q.options?.[key] || ''}`);
+      }
+      lines.push(
+        `Student Answer : ${userChoice ? `${userChoice}. ${q.options?.[userChoice] || ''} (${isCorrect ? 'Correct' : 'Incorrect'})` : 'Not answered'}`
+      );
+      lines.push(`Correct Answer : ${q.correctAnswer}. ${q.options?.[q.correctAnswer] || ''}`);
+      if (q.explanation) lines.push(`Explanation    : ${q.explanation}`);
+      if (q.sourceFile) lines.push(`Source File    : ${q.sourceFile}`);
+    });
+  }
+
+  lines.push(
+    '',
+    '============================================================',
+    'Developed by Muhammad Rehan - https://rehankhansahu.github.io/muhammad-rehan-portfolio/',
+    '============================================================'
+  );
+
+  return lines.join('\n');
+}
 
 function formatDateTime(iso) {
   if (!iso) return '—';
@@ -74,6 +139,8 @@ export function AdminPortal({
   const [newRestrictEmail, setNewRestrictEmail] = useState('');
   const [newRestrictReason, setNewRestrictReason] = useState('');
   const [copiedQuizId, setCopiedQuizId] = useState('');
+  const [viewingAttempt, setViewingAttempt] = useState(null);
+  const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
 
   // Runtime Supabase admin emails tweak
   const cfg = getSupabaseConfig();
@@ -235,6 +302,46 @@ export function AdminPortal({
       await loadAdminData();
     } catch (err) {
       setError(err?.message || 'Failed to delete quiz.');
+    }
+  };
+
+  const resolveAttemptQuestions = useCallback(
+    (attempt) => {
+      if (Array.isArray(attempt?.questions_snapshot) && attempt.questions_snapshot.length > 0) {
+        return attempt.questions_snapshot;
+      }
+      const linkedQuiz = sharedQuizzes.find((q) => q.id === attempt?.quiz_id);
+      return Array.isArray(linkedQuiz?.questions) ? linkedQuiz.questions : [];
+    },
+    [sharedQuizzes]
+  );
+
+  const handleDownloadAttemptTxt = (attempt) => {
+    const qs = resolveAttemptQuestions(attempt);
+    const report = buildAttemptReportText(attempt, qs);
+    const slug = (attempt?.user_email || 'student')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}-attempt-report.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDeleteAttemptPermanently = async (attemptId) => {
+    try {
+      await deleteQuizAttempt(attemptId);
+      setViewingAttempt(null);
+      setConfirmPermanentDelete(false);
+      showToast('Student attempt permanently removed.');
+      await loadAdminData();
+    } catch (err) {
+      setError(err?.message || 'Failed to delete attempt.');
     }
   };
 
@@ -583,9 +690,189 @@ export function AdminPortal({
                         <span>Violation: {a.violation_reason || 'Suspicious activity / tab switch detected'}</span>
                       </div>
                     )}
+
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setViewingAttempt(a);
+                          setConfirmPermanentDelete(false);
+                        }}
+                      >
+                        <Eye size={14} />
+                        <span>View Questions &amp; Answers</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleDownloadAttemptTxt(a)}
+                      >
+                        <Download size={14} />
+                        <span>Save .txt</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        onClick={() => handleDeleteAttemptPermanently(a.id)}
+                        title="Remove attempt permanently"
+                      >
+                        <Trash2 size={14} />
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </article>
                 );
               })}
+            </div>
+          )}
+
+          {/* Detailed Attempt Viewer Panel */}
+          {viewingAttempt && (
+            <div
+              className="card-subtle section-stack"
+              style={{
+                border: '1.5px solid var(--primary-500)',
+                marginTop: '10px',
+              }}
+              role="region"
+              aria-label="Attempt Details Viewer"
+            >
+              <div className="row-between">
+                <div>
+                  <h4 style={{ margin: '0 0 4px', fontSize: '1.05rem', fontWeight: 700 }}>
+                    {viewingAttempt.user_name || viewingAttempt.user_email} — {viewingAttempt.quiz_title || 'Quiz Review'}
+                  </h4>
+                  <div className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    {viewingAttempt.user_email} · Score: {viewingAttempt.score} / {viewingAttempt.total_questions} · Status: {viewingAttempt.status}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => handleDownloadAttemptTxt(viewingAttempt)}
+                  >
+                    <Download size={14} />
+                    <span>Save Questions (.txt)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setViewingAttempt(null);
+                      setConfirmPermanentDelete(false);
+                    }}
+                  >
+                    <span>Keep &amp; Close</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline btn-sm"
+                    onClick={() => setConfirmPermanentDelete(true)}
+                    title="Closing with X permanently removes this attempt"
+                  >
+                    <X size={14} />
+                    <span>✕ Remove Permanently</span>
+                  </button>
+                </div>
+              </div>
+
+              {confirmPermanentDelete && (
+                <div className="alert alert-danger" role="alert">
+                  <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                    <span>
+                      <strong>Warning:</strong> Closing via ✕ will permanently remove this student attempt &amp; answers from the database. Save <code>.txt</code> first if you want a backup.
+                    </span>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        onClick={() => handleDeleteAttemptPermanently(viewingAttempt.id)}
+                      >
+                        Confirm Permanent Delete
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setConfirmPermanentDelete(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {resolveAttemptQuestions(viewingAttempt).length === 0 ? (
+                <p className="field-hint">No saved question snapshot found for this attempt.</p>
+              ) : (
+                <div className="admin-list">
+                  {resolveAttemptQuestions(viewingAttempt).map((q, idx) => {
+                    const studentAns = viewingAttempt.answers?.[q.id];
+                    const isRight = studentAns === q.correctAnswer;
+                    return (
+                      <div key={q.id || idx} className="review-item">
+                        <div className="row-between">
+                          <span className="badge badge-neutral">
+                            Q{idx + 1} · {q.difficulty || 'Question'}
+                          </span>
+                          <span className={`badge ${isRight ? 'badge-easy' : 'badge-hard'}`}>
+                            {isRight ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                            <span>{studentAns ? (isRight ? 'Correct' : 'Incorrect') : 'Not Answered'}</span>
+                          </span>
+                        </div>
+                        <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{q.question}</div>
+                        {q.codeSnippet && (
+                          <pre className="code-snippet-block">
+                            <code>{q.codeSnippet}</code>
+                          </pre>
+                        )}
+                        <div style={{ display: 'grid', gap: '4px', fontSize: '0.86rem' }}>
+                          {['A', 'B', 'C', 'D'].map((optKey) => {
+                            const isPicked = studentAns === optKey;
+                            const isCorrectOpt = q.correctAnswer === optKey;
+                            return (
+                              <div
+                                key={optKey}
+                                style={{
+                                  padding: '5px 8px',
+                                  borderRadius: '6px',
+                                  background: isCorrectOpt
+                                    ? 'var(--success-bg)'
+                                    : isPicked
+                                      ? 'var(--danger-bg)'
+                                      : 'transparent',
+                                  color: isCorrectOpt
+                                    ? 'var(--success-text)'
+                                    : isPicked
+                                      ? 'var(--danger-text)'
+                                      : 'var(--text-secondary)',
+                                  fontWeight: isPicked || isCorrectOpt ? 600 : 400,
+                                }}
+                              >
+                                <strong>{optKey}.</strong> {q.options?.[optKey] || ''}{' '}
+                                {isPicked && <span>(Student picked)</span>}
+                                {isCorrectOpt && <span>(Correct answer)</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {q.sourceFile && (
+                          <div>
+                            <span className="source-pill">
+                              <FileCode2 size={13} />
+                              <span>{q.sourceFile}</span>
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -620,6 +907,10 @@ export function AdminPortal({
                         <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <span>{qz.title}</span>
                           <span className="badge badge-blue">{qCount} Qs</span>
+                          <span className="badge badge-neutral">
+                            <Clock size={12} />
+                            <span>{qz.time_limit_minutes ? `${qz.time_limit_minutes} min` : 'Full Time'}</span>
+                          </span>
                           {qz.strict_proctoring && <span className="badge badge-hard">Anti-Cheat ON</span>}
                           <span className={`badge ${qz.is_active ? 'badge-easy' : 'badge-neutral'}`}>
                             {qz.is_active ? 'Open' : 'Closed'}
@@ -628,6 +919,12 @@ export function AdminPortal({
                         <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px' }}>
                           {qz.repo_full_name} · {formatDateTime(qz.created_at)}
                         </div>
+                        {Array.isArray(qz.assigned_emails) && qz.assigned_emails.length > 0 && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            <Mail size={12} />
+                            <span className="mono">Assigned to: {qz.assigned_emails.join(', ')}</span>
+                          </div>
+                        )}
                       </div>
 
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

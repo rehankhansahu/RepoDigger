@@ -83,6 +83,7 @@ export function ResultsStep({
   isProctored = false,
   isAdmin = false,
   user = null,
+  onGenerateDifferentQuestions,
 }) {
   const total = questions.length;
   const correctTotal = questions.filter((q) => submittedAnswers[q.id] === q.correctAnswer).length;
@@ -199,6 +200,7 @@ export function ResultsStep({
             language={language}
             questions={questions}
             user={user}
+            onGenerateDifferentQuestions={onGenerateDifferentQuestions}
           />
         )}
 

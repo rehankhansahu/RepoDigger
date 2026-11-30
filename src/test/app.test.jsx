@@ -4,6 +4,8 @@ import App from '../App.jsx';
 import { QuizStep } from '../components/QuizStep.jsx';
 import { QuizStatsSidebar } from '../components/QuizStatsSidebar.jsx';
 import { ResultsStep } from '../components/ResultsStep.jsx';
+import { ShareQuizPanel } from '../components/ShareQuizPanel.jsx';
+import { buildAttemptReportText } from '../components/AdminPortal.jsx';
 import { STORAGE_KEYS } from '../utils/storage.js';
 import { resetSessionApiStats, updateGitHubRateLimitFromHeaders } from '../utils/apiStats.js';
 
@@ -14,10 +16,20 @@ const mockSupabaseState = {
   allProfiles: [],
   restrictedEmails: [],
   sharedQuizzes: [],
+  assignedQuizzes: [],
   attempts: [],
   sharedQuizById: null,
   existingAttempt: null,
 };
+
+const createSharedQuizMock = vi.fn(async (payload) => ({
+  quiz: { id: 'qz_demo123', ...payload },
+  shareUrl: 'https://example.com/?quiz=qz_demo123',
+}));
+
+const deleteQuizAttemptMock = vi.fn(async (attemptId) => {
+  mockSupabaseState.attempts = mockSupabaseState.attempts.filter((a) => a.id !== attemptId);
+});
 
 const reportCheatingViolationMock = vi.fn(async (payload) => ({
   id: 'att_viol_1',
@@ -75,10 +87,8 @@ vi.mock('../services/supabaseClient.js', () => ({
   restrictEmail: (...args) => restrictEmailMock(...args),
   unrestrictEmail: vi.fn(),
   buildSharedQuizUrl: (id) => `https://example.com/?quiz=${id}`,
-  createSharedQuiz: vi.fn(async (payload) => ({
-    quiz: { id: 'qz_demo123', ...payload },
-    shareUrl: 'https://example.com/?quiz=qz_demo123',
-  })),
+  createSharedQuiz: (...args) => createSharedQuizMock(...args),
+  fetchAssignedQuizzesForUser: vi.fn(async () => mockSupabaseState.assignedQuizzes),
   fetchSharedQuizById: vi.fn(async () => mockSupabaseState.sharedQuizById),
   fetchAdminSharedQuizzes: vi.fn(async () => mockSupabaseState.sharedQuizzes),
   toggleSharedQuizActive: vi.fn(),
@@ -87,6 +97,7 @@ vi.mock('../services/supabaseClient.js', () => ({
   startQuizAttempt: (...args) => startQuizAttemptMock(...args),
   completeQuizAttempt: vi.fn(),
   reportCheatingViolation: (...args) => reportCheatingViolationMock(...args),
+  deleteQuizAttempt: (...args) => deleteQuizAttemptMock(...args),
   fetchAllQuizAttempts: vi.fn(async () => mockSupabaseState.attempts),
   subscribeAdminUpdates: vi.fn(() => () => {}),
 }));
@@ -116,6 +127,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     mockSupabaseState.allProfiles = [];
     mockSupabaseState.restrictedEmails = [];
     mockSupabaseState.sharedQuizzes = [];
+    mockSupabaseState.assignedQuizzes = [];
     mockSupabaseState.attempts = [];
     mockSupabaseState.sharedQuizById = null;
     mockSupabaseState.existingAttempt = null;
@@ -358,6 +370,179 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     // Restore document.hidden
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  });
+
+  it('shows assigned quiz in Student User Portal with teacher email and opens timed start gate', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+    mockSupabaseState.assignedQuizzes = [
+      {
+        id: 'qz_assign1',
+        title: 'Backend Security Quiz',
+        repo_full_name: 'demo/security',
+        repo_url: 'https://github.com/demo/security',
+        language: 'en',
+        strict_proctoring: true,
+        assigned_emails: ['student@gmail.com'],
+        time_limit_minutes: 15,
+        created_by_email: 'sahurehan2032@gmail.com',
+        is_active: true,
+        questions: [
+          {
+            id: 'q1',
+            difficulty: 'Easy',
+            question: 'Which header carries the JWT?',
+            options: { A: 'Authorization', B: 'Host', C: 'Origin', D: 'Accept' },
+            correctAnswer: 'A',
+            explanation: 'Authorization Bearer header carries JWT.',
+            sourceFile: 'src/auth.js',
+          },
+        ],
+        userAttempt: null,
+      },
+    ];
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Backend Security Quiz')).toBeInTheDocument();
+      expect(screen.getByText('sahurehan2032@gmail.com')).toBeInTheDocument();
+      expect(screen.getByText('15 min')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Quiz/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Start Proctored Quiz/i })).toBeInTheDocument();
+      expect(screen.getByText('15 Minutes Limit')).toBeInTheDocument();
+    });
+  });
+
+  it('allows Admin to view saved questions/options, export .txt with Muhammad Rehan attribution, and permanently delete attempt', async () => {
+    const savedQuestions = [
+      {
+        id: 'q1',
+        difficulty: 'Medium',
+        question: 'How does middleware validate tokens?',
+        options: { A: 'jwt.verify', B: 'md5', C: 'btoa', D: 'none' },
+        correctAnswer: 'A',
+        explanation: 'Uses jwt.verify.',
+        sourceFile: 'src/middleware.js',
+      },
+    ];
+
+    mockSupabaseState.session = {
+      user: { id: 'admin1', email: 'sir@gmail.com', user_metadata: { full_name: 'Sir Rehan' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'admin1',
+      email: 'sir@gmail.com',
+      full_name: 'Sir Rehan',
+      role: 'admin',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: true,
+      blocked: false,
+    };
+    mockSupabaseState.attempts = [
+      {
+        id: 'att_saved_1',
+        user_name: 'Sara Khan',
+        user_email: 'sara@gmail.com',
+        quiz_title: 'API Quiz',
+        repo_full_name: 'demo/api',
+        score: 1,
+        total_questions: 1,
+        status: 'completed',
+        answers: { q1: 'A' },
+        questions_snapshot: savedQuestions,
+        started_at: '2026-11-30T10:00:00Z',
+        completed_at: '2026-11-30T10:03:00Z',
+      },
+    ];
+
+    const txt = buildAttemptReportText(mockSupabaseState.attempts[0], savedQuestions);
+    expect(txt).toContain('How does middleware validate tokens?');
+    expect(txt).toContain('A. jwt.verify');
+    expect(txt).toContain(
+      'Developed by Muhammad Rehan - https://rehankhansahu.github.io/muhammad-rehan-portfolio/'
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Instructor Control Center')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Attempts & Cheating Alerts/i }));
+    fireEvent.click(screen.getByRole('button', { name: /View Questions & Answers/i }));
+
+    expect(screen.getByText(/How does middleware validate tokens\?/i)).toBeInTheDocument();
+    expect(screen.getByText(/jwt\.verify/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /✕ Remove Permanently/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Permanent Delete/i }));
+
+    await waitFor(() => {
+      expect(deleteQuizAttemptMock).toHaveBeenCalledWith('att_saved_1');
+    });
+  });
+
+  it('allows Admin ShareQuizPanel to generate different questions, assign specific email, and set specific time', async () => {
+    const initialQuestions = [
+      {
+        id: 'q1',
+        difficulty: 'Easy',
+        question: 'Old Q?',
+        options: { A: '1', B: '2', C: '3', D: '4' },
+        correctAnswer: 'A',
+        explanation: '1',
+        sourceFile: 'src/a.js',
+      },
+    ];
+    const freshQuestions = [
+      {
+        id: 'q_new_1',
+        difficulty: 'Medium',
+        question: 'Fresh Different Q?',
+        options: { A: 'X', B: 'Y', C: 'Z', D: 'W' },
+        correctAnswer: 'B',
+        explanation: 'Y',
+        sourceFile: 'src/b.js',
+      },
+    ];
+    const regenMock = vi.fn(async () => freshQuestions);
+
+    render(
+      <ShareQuizPanel
+        repoFullName="rehan/demo"
+        repoUrl="https://github.com/rehan/demo"
+        language="en"
+        questions={initialQuestions}
+        user={{ id: 'admin1', email: 'sahurehan2032@gmail.com' }}
+        onGenerateDifferentQuestions={regenMock}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate New \/ Different Questions/i }));
+    fireEvent.change(screen.getByLabelText(/Assign to Specific Student Email/i), {
+      target: { value: 'student99@gmail.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Specific Time/i }));
+    fireEvent.change(screen.getByLabelText(/Time limit in minutes/i), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Student URL/i }));
+
+    await waitFor(() => {
+      expect(regenMock).toHaveBeenCalledTimes(1);
+      expect(createSharedQuizMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          questions: freshQuestions,
+          assignedEmails: ['student99@gmail.com'],
+          timeLimitMinutes: 20,
+        })
+      );
+      expect(screen.getByLabelText(/Shareable student quiz URL/i)).toHaveValue(
+        'https://example.com/?quiz=qz_demo123'
+      );
+    });
   });
 });
 

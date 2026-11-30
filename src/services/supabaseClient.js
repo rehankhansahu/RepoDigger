@@ -315,11 +315,24 @@ export async function createSharedQuiz({
   language,
   questions,
   strictProctoring = true,
+  assignedEmails = [],
+  timeLimitMinutes = null,
   user,
 }) {
   const supabase = getSupabase();
   if (!supabase) throw new Error('Supabase not configured');
   const id = generateQuizCode();
+  const normalizedEmails = Array.isArray(assignedEmails)
+    ? assignedEmails.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)
+    : String(assignedEmails || '')
+        .split(/[\s,;]+/)
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean);
+  const parsedTime =
+    timeLimitMinutes !== null && timeLimitMinutes !== '' && Number(timeLimitMinutes) > 0
+      ? Math.round(Number(timeLimitMinutes))
+      : null;
+
   const payload = {
     id,
     title: (title || `${repoFullName || 'Repository'} Quiz`).trim(),
@@ -328,6 +341,8 @@ export async function createSharedQuiz({
     language: language || 'en',
     questions,
     strict_proctoring: Boolean(strictProctoring),
+    assigned_emails: normalizedEmails,
+    time_limit_minutes: parsedTime,
     is_active: true,
     created_by: user?.id || null,
     created_by_email: (user?.email || '').toLowerCase(),
@@ -344,6 +359,43 @@ export async function createSharedQuiz({
     quiz: data,
     shareUrl: buildSharedQuizUrl(data.id),
   };
+}
+
+export async function fetchAssignedQuizzesForUser(userEmail, userId) {
+  const supabase = getSupabase();
+  const cleanEmail = (userEmail || '').trim().toLowerCase();
+  if (!supabase || !cleanEmail) return [];
+
+  const { data: quizzes, error } = await supabase
+    .from('shared_quizzes')
+    .select('*')
+    .eq('is_active', true)
+    .contains('assigned_emails', [cleanEmail])
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+
+  if (!quizzes || quizzes.length === 0) return [];
+
+  let attemptsMap = new Map();
+  if (userId) {
+    const quizIds = quizzes.map((q) => q.id);
+    const { data: userAttempts } = await supabase
+      .from('quiz_attempts')
+      .select('*')
+      .eq('user_id', userId)
+      .in('quiz_id', quizIds)
+      .order('started_at', { ascending: false });
+    for (const att of userAttempts || []) {
+      if (!attemptsMap.has(att.quiz_id)) {
+        attemptsMap.set(att.quiz_id, att);
+      }
+    }
+  }
+
+  return quizzes.map((q) => ({
+    ...q,
+    userAttempt: attemptsMap.get(q.id) || null,
+  }));
 }
 
 export async function fetchSharedQuizById(quizId) {
@@ -413,6 +465,8 @@ export async function startQuizAttempt({
   user,
   profile,
   totalQuestions,
+  questions = [],
+  timeLimitMinutes = null,
 }) {
   const supabase = getSupabase();
   if (!supabase || !user) return null;
@@ -427,6 +481,8 @@ export async function startQuizAttempt({
     score: 0,
     total_questions: totalQuestions || 0,
     answers: {},
+    questions_snapshot: Array.isArray(questions) ? questions : [],
+    time_limit_minutes: timeLimitMinutes || null,
   };
 
   const { data, error } = await supabase
@@ -438,18 +494,30 @@ export async function startQuizAttempt({
   return data;
 }
 
-export async function completeQuizAttempt({ attemptId, score, totalQuestions, answers }) {
+export async function completeQuizAttempt({
+  attemptId,
+  score,
+  totalQuestions,
+  answers,
+  questions = [],
+  timedOut = false,
+}) {
   const supabase = getSupabase();
   if (!supabase || !attemptId) return null;
+  const updatePayload = {
+    status: 'completed',
+    score,
+    total_questions: totalQuestions,
+    answers,
+    timed_out: Boolean(timedOut),
+    completed_at: new Date().toISOString(),
+  };
+  if (Array.isArray(questions) && questions.length > 0) {
+    updatePayload.questions_snapshot = questions;
+  }
   const { data, error } = await supabase
     .from('quiz_attempts')
-    .update({
-      status: 'completed',
-      score,
-      total_questions: totalQuestions,
-      answers,
-      completed_at: new Date().toISOString(),
-    })
+    .update(updatePayload)
     .eq('id', attemptId)
     .select()
     .single();
@@ -467,6 +535,8 @@ export async function reportCheatingViolation({
   score = 0,
   totalQuestions = 0,
   answers = {},
+  questions = [],
+  timeLimitMinutes = null,
   reason,
 }) {
   const supabase = getSupabase();
@@ -478,17 +548,21 @@ export async function reportCheatingViolation({
   };
 
   if (attemptId) {
+    const updatePayload = {
+      status: 'terminated_cheating',
+      score,
+      total_questions: totalQuestions,
+      answers,
+      violation_reason: reason,
+      violation_events: [eventEntry],
+      completed_at: new Date().toISOString(),
+    };
+    if (Array.isArray(questions) && questions.length > 0) {
+      updatePayload.questions_snapshot = questions;
+    }
     const { data, error } = await supabase
       .from('quiz_attempts')
-      .update({
-        status: 'terminated_cheating',
-        score,
-        total_questions: totalQuestions,
-        answers,
-        violation_reason: reason,
-        violation_events: [eventEntry],
-        completed_at: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq('id', attemptId)
       .select()
       .single();
@@ -509,6 +583,8 @@ export async function reportCheatingViolation({
       score,
       total_questions: totalQuestions,
       answers,
+      questions_snapshot: Array.isArray(questions) ? questions : [],
+      time_limit_minutes: timeLimitMinutes || null,
       violation_reason: reason,
       violation_events: [eventEntry],
       completed_at: new Date().toISOString(),
@@ -516,6 +592,13 @@ export async function reportCheatingViolation({
     .select()
     .single();
   return data || null;
+}
+
+export async function deleteQuizAttempt(attemptId) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) throw new Error('Supabase not configured');
+  const { error } = await supabase.from('quiz_attempts').delete().eq('id', attemptId);
+  if (error) throw error;
 }
 
 export async function fetchAllQuizAttempts() {
