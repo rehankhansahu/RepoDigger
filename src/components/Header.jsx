@@ -46,7 +46,7 @@ export function Header({
 
   return (
     <header className="app-header">
-      <div className="container header-inner">
+      <div className="container container-wide header-inner">
         <button
           type="button"
           className="brand"
@@ -67,7 +67,7 @@ export function Header({
           <span
             className="badge badge-neutral mono"
             title="GitHub API Remaining / Limit & Gemini Session Requests"
-            style={{ padding: '6px 10px', fontSize: '0.75rem' }}
+            style={{ padding: '6px 10px', fontSize: '0.75rem', whiteSpace: 'nowrap' }}
           >
             <Activity size={13} style={{ color: 'var(--primary-600)' }} />
             <span>
