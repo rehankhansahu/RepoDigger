@@ -12,6 +12,7 @@ import { QuizStatsSidebar } from './components/QuizStatsSidebar.jsx';
 import { ResultsStep } from './components/ResultsStep.jsx';
 import { AuthStep } from './components/AuthStep.jsx';
 import { AdminPortal } from './components/AdminPortal.jsx';
+import { MentorDesk } from './components/MentorDesk.jsx';
 import { AssignedQuizzesBanner } from './components/AssignedQuizzesBanner.jsx';
 import { useQuizProctoring } from './hooks/useQuizProctoring.js';
 
@@ -180,6 +181,8 @@ export function App() {
         setUserProfile(profile);
         if (profile?.isAdmin && !pendingQuizId) {
           setActivePortal('admin');
+        } else if (profile?.isTeacher && !pendingQuizId) {
+          setActivePortal('mentor');
         } else {
           setActivePortal('user');
         }
@@ -761,6 +764,8 @@ export function App() {
 
   const isAuthenticated = Boolean(session?.user && userProfile && !userProfile.blocked);
   const isAdmin = Boolean(userProfile?.isAdmin);
+  const isTeacher = Boolean(userProfile?.isTeacher);
+  const canMentor = isAdmin || isTeacher;
   const showQuizSidebar =
     isAuthenticated && activePortal === 'user' && currentStep === 'quiz' && !sharedQuizError;
 
@@ -779,17 +784,20 @@ export function App() {
         }}
         onLogoClick={() => {
           if (!lockNav) {
-            setActivePortal(isAdmin ? 'admin' : 'user');
+            setActivePortal(isAdmin ? 'admin' : isTeacher ? 'mentor' : 'user');
             setCurrentStep(geminiKey ? 'repo' : 'settings');
           }
         }}
         user={isAuthenticated ? session.user : null}
         isAdmin={isAdmin}
+        isTeacher={isTeacher}
         activePortal={activePortal}
         onSwitchPortal={(portal) => {
           if (lockNav) return;
           if (portal === 'admin' && isAdmin) {
             setActivePortal('admin');
+          } else if (portal === 'mentor' && canMentor) {
+            setActivePortal('mentor');
           } else {
             setActivePortal('user');
           }
@@ -819,6 +827,16 @@ export function App() {
             <AdminPortal
               currentUser={session.user}
               onRefreshGitHubLimit={refreshGitHubRateLimit}
+              onOpenMentorDesk={() => setActivePortal('mentor')}
+              onGoToGenerator={() => {
+                clearSharedQuizUrlParam();
+                setActivePortal('user');
+                setCurrentStep(geminiKey ? 'repo' : 'settings');
+              }}
+            />
+          ) : activePortal === 'mentor' && canMentor ? (
+            <MentorDesk
+              currentUser={session.user}
               onGoToGenerator={() => {
                 clearSharedQuizUrlParam();
                 setActivePortal('user');
@@ -954,7 +972,7 @@ export function App() {
                     }
                     createdByEmail={activeSharedQuiz?.created_by_email || ''}
                     timeLimitMinutes={activeSharedQuiz?.time_limit_minutes || null}
-                    isAdmin={isAdmin}
+                    isAdmin={canMentor}
                     user={session.user}
                     onGenerateDifferentQuestions={
                       projectMap ? handleGenerateDifferentQuestionsForShare : null
@@ -992,7 +1010,7 @@ export function App() {
                   onRetakeQuiz={handleRetakeQuiz}
                   onGenerateNewQuiz={handleGenerateNewQuiz}
                   isProctored={isProctoredQuiz}
-                  isAdmin={isAdmin}
+                  isAdmin={canMentor}
                   user={session.user}
                   onGenerateDifferentQuestions={
                     projectMap ? handleGenerateDifferentQuestionsForShare : null

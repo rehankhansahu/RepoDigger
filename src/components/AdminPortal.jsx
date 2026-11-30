@@ -3,35 +3,21 @@ import {
   Activity,
   AlertTriangle,
   Ban,
-  Check,
   CheckCircle2,
-  Clock,
-  Copy,
   Cpu,
-  Download,
-  ExternalLink,
-  Eye,
-  FileCode2,
   Github,
+  GraduationCap,
   Link2,
   Loader2,
-  Mail,
-  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
   UserCheck,
   UserX,
   Users,
-  X,
-  XCircle,
 } from 'lucide-react';
 import {
-  buildSharedQuizUrl,
-  deleteQuizAttempt,
-  deleteSharedQuiz,
   fetchAdminSharedQuizzes,
   fetchAllProfiles,
   fetchAllQuizAttempts,
@@ -40,86 +26,24 @@ import {
   restrictEmail,
   saveSupabaseConfig,
   setUserActiveStatus,
+  setUserRole,
   subscribeAdminUpdates,
-  toggleSharedQuizActive,
   unrestrictEmail,
 } from '../services/supabaseClient.js';
 import { useApiStats } from '../utils/apiStats.js';
+import {
+  AttemptsMonitorTab,
+  SharedQuizzesTab,
+  buildAttemptReportText,
+  formatDateTime,
+} from './QuizManagementPanels.jsx';
 
-export function buildAttemptReportText(attempt, questions = []) {
-  const qs = Array.isArray(questions) ? questions : [];
-  const answers = attempt?.answers || {};
-  const lines = [
-    '============================================================',
-    'REPODIGGER - STUDENT ATTEMPT REPORT',
-    '============================================================',
-    `Student Name   : ${attempt?.user_name || 'N/A'}`,
-    `Student Email  : ${attempt?.user_email || 'N/A'}`,
-    `Quiz Title     : ${attempt?.quiz_title || attempt?.repo_full_name || 'Quiz'}`,
-    `Repository     : ${attempt?.repo_full_name || 'N/A'}`,
-    `Status         : ${attempt?.status || 'N/A'}${attempt?.timed_out ? ' (Time Expired)' : ''}`,
-    `Score          : ${attempt?.score ?? 0} / ${attempt?.total_questions ?? qs.length}`,
-    `Started At     : ${attempt?.started_at ? new Date(attempt.started_at).toLocaleString() : 'N/A'}`,
-    `Completed At   : ${attempt?.completed_at ? new Date(attempt.completed_at).toLocaleString() : 'N/A'}`,
-  ];
-
-  if (attempt?.violation_reason) {
-    lines.push(`Violation      : ${attempt.violation_reason}`);
-  }
-
-  lines.push('', '------------------------------------------------------------', 'QUESTIONS, OPTIONS & STUDENT ANSWERS', '------------------------------------------------------------');
-
-  if (qs.length === 0) {
-    lines.push('No question snapshot stored for this attempt.');
-  } else {
-    qs.forEach((q, idx) => {
-      const userChoice = answers[q.id];
-      const isCorrect = userChoice === q.correctAnswer;
-      lines.push('');
-      lines.push(`Q${idx + 1}. [${q.difficulty || 'N/A'}] ${q.question}`);
-      if (q.codeSnippet) {
-        lines.push('Code:');
-        lines.push(q.codeSnippet);
-      }
-      for (const key of ['A', 'B', 'C', 'D']) {
-        lines.push(`  ${key}. ${q.options?.[key] || ''}`);
-      }
-      lines.push(
-        `Student Answer : ${userChoice ? `${userChoice}. ${q.options?.[userChoice] || ''} (${isCorrect ? 'Correct' : 'Incorrect'})` : 'Not answered'}`
-      );
-      lines.push(`Correct Answer : ${q.correctAnswer}. ${q.options?.[q.correctAnswer] || ''}`);
-      if (q.explanation) lines.push(`Explanation    : ${q.explanation}`);
-      if (q.sourceFile) lines.push(`Source File    : ${q.sourceFile}`);
-    });
-  }
-
-  lines.push(
-    '',
-    '============================================================',
-    'Developed by Muhammad Rehan - https://rehankhansahu.github.io/muhammad-rehan-portfolio/',
-    '============================================================'
-  );
-
-  return lines.join('\n');
-}
-
-function formatDateTime(iso) {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString([], {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
-}
+export { buildAttemptReportText };
 
 export function AdminPortal({
   currentUser,
   onGoToGenerator,
+  onOpenMentorDesk,
   onRefreshGitHubLimit,
 }) {
   const apiStats = useApiStats();
@@ -133,14 +57,10 @@ export function AdminPortal({
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [attemptFilter, setAttemptFilter] = useState('all'); // 'all' | 'cheating' | 'completed'
 
   // Restrict email form
   const [newRestrictEmail, setNewRestrictEmail] = useState('');
   const [newRestrictReason, setNewRestrictReason] = useState('');
-  const [copiedQuizId, setCopiedQuizId] = useState('');
-  const [viewingAttempt, setViewingAttempt] = useState(null);
-  const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
 
   // Runtime Supabase admin emails tweak
   const cfg = getSupabaseConfig();
@@ -198,6 +118,11 @@ export function AdminPortal({
     [attempts]
   );
 
+  const teacherCount = useMemo(
+    () => profiles.filter((p) => p.role === 'teacher').length,
+    [profiles]
+  );
+
   const filteredProfiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return profiles;
@@ -207,12 +132,6 @@ export function AdminPortal({
         (p.full_name || '').toLowerCase().includes(q)
     );
   }, [profiles, searchQuery]);
-
-  const filteredAttempts = useMemo(() => {
-    if (attemptFilter === 'cheating') return cheatingAttempts;
-    if (attemptFilter === 'completed') return attempts.filter((a) => a.status === 'completed');
-    return attempts;
-  }, [attempts, cheatingAttempts, attemptFilter]);
 
   const handleToggleUserActive = async (profile) => {
     if (profile.id === currentUser?.id) {
@@ -229,6 +148,24 @@ export function AdminPortal({
       await loadAdminData();
     } catch (err) {
       setError(err?.message || 'Could not update user status.');
+    }
+  };
+
+  const handleToggleTeacherRole = async (profile) => {
+    if (profile.id === currentUser?.id || profile.role === 'admin') {
+      return;
+    }
+    const nextRole = profile.role === 'teacher' ? 'user' : 'teacher';
+    try {
+      await setUserRole(profile.id, nextRole);
+      showToast(
+        nextRole === 'teacher'
+          ? `Granted Mentor Desk access to ${profile.email}`
+          : `Moved ${profile.email} back to Student`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setError(err?.message || 'Could not update user role.');
     }
   };
 
@@ -275,76 +212,6 @@ export function AdminPortal({
     }
   };
 
-  const handleCopyQuizUrl = async (quizId) => {
-    const url = buildSharedQuizUrl(quizId);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedQuizId(quizId);
-      setTimeout(() => setCopiedQuizId(''), 2000);
-    } catch {
-      // Ignore clipboard fallback
-    }
-  };
-
-  const handleToggleQuizActive = async (quiz) => {
-    try {
-      await toggleSharedQuizActive(quiz.id, !quiz.is_active);
-      await loadAdminData();
-    } catch (err) {
-      setError(err?.message || 'Failed to update quiz status.');
-    }
-  };
-
-  const handleDeleteQuiz = async (quizId) => {
-    try {
-      await deleteSharedQuiz(quizId);
-      showToast('Shared quiz deleted.');
-      await loadAdminData();
-    } catch (err) {
-      setError(err?.message || 'Failed to delete quiz.');
-    }
-  };
-
-  const resolveAttemptQuestions = useCallback(
-    (attempt) => {
-      if (Array.isArray(attempt?.questions_snapshot) && attempt.questions_snapshot.length > 0) {
-        return attempt.questions_snapshot;
-      }
-      const linkedQuiz = sharedQuizzes.find((q) => q.id === attempt?.quiz_id);
-      return Array.isArray(linkedQuiz?.questions) ? linkedQuiz.questions : [];
-    },
-    [sharedQuizzes]
-  );
-
-  const handleDownloadAttemptTxt = (attempt) => {
-    const qs = resolveAttemptQuestions(attempt);
-    const report = buildAttemptReportText(attempt, qs);
-    const slug = (attempt?.user_email || 'student')
-      .replace(/[^a-zA-Z0-9_-]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${slug}-attempt-report.txt`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleDeleteAttemptPermanently = async (attemptId) => {
-    try {
-      await deleteQuizAttempt(attemptId);
-      setViewingAttempt(null);
-      setConfirmPermanentDelete(false);
-      showToast('Student attempt permanently removed.');
-      await loadAdminData();
-    } catch (err) {
-      setError(err?.message || 'Failed to delete attempt.');
-    }
-  };
-
   const ghLimit = apiStats.github.limit || 60;
   const ghRemaining = apiStats.github.remaining;
 
@@ -361,9 +228,9 @@ export function AdminPortal({
               </span>
               <span className="badge badge-neutral mono">{currentUser?.email}</span>
             </div>
-            <h2 className="card-title">Instructor Control Center</h2>
+            <h2 className="card-title">Admin Control Center</h2>
             <p className="card-subtitle">
-              Manage registered users, restrict emails, publish shareable quiz URLs, and monitor live anti-cheat violations.
+              Manage registered users, assign Mentor Desk (teacher) access, restrict emails, audit platform activity, and monitor API limits.
             </p>
           </div>
 
@@ -372,10 +239,12 @@ export function AdminPortal({
               <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
               <span>Refresh</span>
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onGoToGenerator}>
-              <Plus size={15} />
-              <span>Generate Repo Quiz &amp; URL</span>
-            </button>
+            {onOpenMentorDesk && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={onOpenMentorDesk}>
+                <GraduationCap size={15} />
+                <span>Open Mentor Desk</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -386,18 +255,21 @@ export function AdminPortal({
             <div className="stat-value">{profiles.length}</div>
           </div>
           <div className="stat-tile">
+            <div className="stat-label">Teachers (Mentors)</div>
+            <div className="stat-value">{teacherCount}</div>
+          </div>
+          <div className="stat-tile">
             <div className="stat-label">Deactivated / Restricted</div>
             <div className="stat-value" style={{ color: 'var(--warning-text)' }}>
               {profiles.filter((p) => !p.is_active || p.is_restricted).length}
             </div>
           </div>
           <div className="stat-tile">
-            <div className="stat-label">Published Quiz URLs</div>
-            <div className="stat-value">{sharedQuizzes.length}</div>
-          </div>
-          <div className="stat-tile">
             <div className="stat-label">Cheating Alerts</div>
-            <div className="stat-value" style={{ color: cheatingAttempts.length > 0 ? 'var(--danger-text)' : 'var(--success-text)' }}>
+            <div
+              className="stat-value"
+              style={{ color: cheatingAttempts.length > 0 ? 'var(--danger-text)' : 'var(--success-text)' }}
+            >
               {cheatingAttempts.length}
             </div>
           </div>
@@ -434,9 +306,7 @@ export function AdminPortal({
           onClick={() => setActiveTab('attempts')}
         >
           <ShieldAlert size={15} />
-          <span>
-            Attempts &amp; Cheating Alerts ({cheatingAttempts.length})
-          </span>
+          <span>Attempts &amp; Cheating Alerts ({cheatingAttempts.length})</span>
         </button>
         <button
           type="button"
@@ -444,7 +314,7 @@ export function AdminPortal({
           onClick={() => setActiveTab('quizzes')}
         >
           <Link2 size={15} />
-          <span>Shared Quiz URLs ({sharedQuizzes.length})</span>
+          <span>All Quiz URLs ({sharedQuizzes.length})</span>
         </button>
         <button
           type="button"
@@ -456,7 +326,7 @@ export function AdminPortal({
         </button>
       </div>
 
-      {/* Tab 1: Registered Users & Email Restrictions */}
+      {/* Tab 1: Registered Users, Teacher Roles & Email Restrictions */}
       {activeTab === 'users' && (
         <div className="card section-stack">
           <form className="card-subtle section-stack" style={{ gap: '10px' }} onSubmit={handleAddRestrictedEmail}>
@@ -518,6 +388,14 @@ export function AdminPortal({
                 const emailLower = (p.email || '').toLowerCase();
                 const isRestricted = p.is_restricted || restrictedMap.has(emailLower);
                 const isSelf = p.id === currentUser?.id;
+                const roleLabel =
+                  p.role === 'admin' ? 'Admin' : p.role === 'teacher' ? 'Teacher' : 'Student';
+                const roleBadgeClass =
+                  p.role === 'admin'
+                    ? 'badge-blue'
+                    : p.role === 'teacher'
+                      ? 'badge-easy'
+                      : 'badge-neutral';
 
                 return (
                   <div key={p.id} className="review-item">
@@ -537,9 +415,7 @@ export function AdminPortal({
                         <div>
                           <div style={{ fontWeight: 700, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <span>{p.full_name || 'User'}</span>
-                            <span className={`badge ${p.role === 'admin' ? 'badge-blue' : 'badge-neutral'}`}>
-                              {p.role === 'admin' ? 'Admin' : 'Student'}
-                            </span>
+                            <span className={`badge ${roleBadgeClass}`}>{roleLabel}</span>
                             {!p.is_active && <span className="badge badge-medium">Deactivated</span>}
                             {isRestricted && <span className="badge badge-hard">Restricted</span>}
                             {p.is_active && !isRestricted && <span className="badge badge-easy">Active</span>}
@@ -552,6 +428,17 @@ export function AdminPortal({
 
                       {!isSelf && (
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          {p.role !== 'admin' && (
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${p.role === 'teacher' ? 'btn-secondary' : 'btn-primary'}`}
+                              onClick={() => handleToggleTeacherRole(p)}
+                              title="Grant or revoke Mentor Desk access for this user"
+                            >
+                              <GraduationCap size={14} />
+                              <span>{p.role === 'teacher' ? 'Revoke Teacher' : 'Make Teacher'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             className={`btn btn-sm ${p.is_active ? 'btn-secondary' : 'btn-primary'}`}
@@ -603,358 +490,29 @@ export function AdminPortal({
         </div>
       )}
 
-      {/* Tab 2: Student Attempts & Cheating Violations */}
+      {/* Tab 2: Platform Attempts & Cheating Alerts */}
       {activeTab === 'attempts' && (
-        <div className="card section-stack">
-          <div className="row-between">
-            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
-              Live Student Attempts &amp; Anti-Cheat Log
-            </h3>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${attemptFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setAttemptFilter('all')}
-              >
-                All ({attempts.length})
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${attemptFilter === 'cheating' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setAttemptFilter('cheating')}
-              >
-                Cheating Alerts ({cheatingAttempts.length})
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${attemptFilter === 'completed' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setAttemptFilter('completed')}
-              >
-                Completed
-              </button>
-            </div>
-          </div>
-
-          {filteredAttempts.length === 0 ? (
-            <p className="field-hint">No student quiz attempts or violations recorded yet.</p>
-          ) : (
-            <div className="admin-list">
-              {filteredAttempts.map((a) => {
-                const isCheating = a.status === 'terminated_cheating';
-                const isCompleted = a.status === 'completed';
-
-                return (
-                  <article
-                    key={a.id}
-                    className="review-item"
-                    style={
-                      isCheating
-                        ? { borderColor: 'var(--danger-border)', background: 'var(--danger-bg)' }
-                        : undefined
-                    }
-                  >
-                    <div className="row-between">
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span>{a.user_name || a.user_email}</span>
-                          <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            ({a.user_email})
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                          Quiz: <strong>{a.quiz_title || a.repo_full_name || 'Quiz'}</strong> · Started {formatDateTime(a.started_at)}
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span className="badge badge-neutral mono">
-                          Score: {a.score} / {a.total_questions}
-                        </span>
-                        <span
-                          className={`badge ${
-                            isCheating ? 'badge-hard' : isCompleted ? 'badge-easy' : 'badge-medium'
-                          }`}
-                        >
-                          {isCheating
-                            ? 'TERMINATED — CHEATING'
-                            : isCompleted
-                              ? 'Completed'
-                              : 'In Progress'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {isCheating && (
-                      <div style={{ fontSize: '0.86rem', color: 'var(--danger-text)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <ShieldAlert size={15} />
-                        <span>Violation: {a.violation_reason || 'Suspicious activity / tab switch detected'}</span>
-                      </div>
-                    )}
-
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => {
-                          setViewingAttempt(a);
-                          setConfirmPermanentDelete(false);
-                        }}
-                      >
-                        <Eye size={14} />
-                        <span>View Questions &amp; Answers</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => handleDownloadAttemptTxt(a)}
-                      >
-                        <Download size={14} />
-                        <span>Save .txt</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger-outline btn-sm"
-                        onClick={() => handleDeleteAttemptPermanently(a.id)}
-                        title="Remove attempt permanently"
-                      >
-                        <Trash2 size={14} />
-                        <span>Remove</span>
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Detailed Attempt Viewer Panel */}
-          {viewingAttempt && (
-            <div
-              className="card-subtle section-stack"
-              style={{
-                border: '1.5px solid var(--primary-500)',
-                marginTop: '10px',
-              }}
-              role="region"
-              aria-label="Attempt Details Viewer"
-            >
-              <div className="row-between">
-                <div>
-                  <h4 style={{ margin: '0 0 4px', fontSize: '1.05rem', fontWeight: 700 }}>
-                    {viewingAttempt.user_name || viewingAttempt.user_email} — {viewingAttempt.quiz_title || 'Quiz Review'}
-                  </h4>
-                  <div className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                    {viewingAttempt.user_email} · Score: {viewingAttempt.score} / {viewingAttempt.total_questions} · Status: {viewingAttempt.status}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => handleDownloadAttemptTxt(viewingAttempt)}
-                  >
-                    <Download size={14} />
-                    <span>Save Questions (.txt)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      setViewingAttempt(null);
-                      setConfirmPermanentDelete(false);
-                    }}
-                  >
-                    <span>Keep &amp; Close</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger-outline btn-sm"
-                    onClick={() => setConfirmPermanentDelete(true)}
-                    title="Closing with X permanently removes this attempt"
-                  >
-                    <X size={14} />
-                    <span>✕ Remove Permanently</span>
-                  </button>
-                </div>
-              </div>
-
-              {confirmPermanentDelete && (
-                <div className="alert alert-danger" role="alert">
-                  <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-                  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
-                    <span>
-                      <strong>Warning:</strong> Closing via ✕ will permanently remove this student attempt &amp; answers from the database. Save <code>.txt</code> first if you want a backup.
-                    </span>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <button
-                        type="button"
-                        className="btn btn-danger-outline btn-sm"
-                        onClick={() => handleDeleteAttemptPermanently(viewingAttempt.id)}
-                      >
-                        Confirm Permanent Delete
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setConfirmPermanentDelete(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {resolveAttemptQuestions(viewingAttempt).length === 0 ? (
-                <p className="field-hint">No saved question snapshot found for this attempt.</p>
-              ) : (
-                <div className="admin-list">
-                  {resolveAttemptQuestions(viewingAttempt).map((q, idx) => {
-                    const studentAns = viewingAttempt.answers?.[q.id];
-                    const isRight = studentAns === q.correctAnswer;
-                    return (
-                      <div key={q.id || idx} className="review-item">
-                        <div className="row-between">
-                          <span className="badge badge-neutral">
-                            Q{idx + 1} · {q.difficulty || 'Question'}
-                          </span>
-                          <span className={`badge ${isRight ? 'badge-easy' : 'badge-hard'}`}>
-                            {isRight ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
-                            <span>{studentAns ? (isRight ? 'Correct' : 'Incorrect') : 'Not Answered'}</span>
-                          </span>
-                        </div>
-                        <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{q.question}</div>
-                        {q.codeSnippet && (
-                          <pre className="code-snippet-block">
-                            <code>{q.codeSnippet}</code>
-                          </pre>
-                        )}
-                        <div style={{ display: 'grid', gap: '4px', fontSize: '0.86rem' }}>
-                          {['A', 'B', 'C', 'D'].map((optKey) => {
-                            const isPicked = studentAns === optKey;
-                            const isCorrectOpt = q.correctAnswer === optKey;
-                            return (
-                              <div
-                                key={optKey}
-                                style={{
-                                  padding: '5px 8px',
-                                  borderRadius: '6px',
-                                  background: isCorrectOpt
-                                    ? 'var(--success-bg)'
-                                    : isPicked
-                                      ? 'var(--danger-bg)'
-                                      : 'transparent',
-                                  color: isCorrectOpt
-                                    ? 'var(--success-text)'
-                                    : isPicked
-                                      ? 'var(--danger-text)'
-                                      : 'var(--text-secondary)',
-                                  fontWeight: isPicked || isCorrectOpt ? 600 : 400,
-                                }}
-                              >
-                                <strong>{optKey}.</strong> {q.options?.[optKey] || ''}{' '}
-                                {isPicked && <span>(Student picked)</span>}
-                                {isCorrectOpt && <span>(Correct answer)</span>}
-                              </div>
-                            );
-                          })}
-                        </div>
-                        {q.sourceFile && (
-                          <div>
-                            <span className="source-pill">
-                              <FileCode2 size={13} />
-                              <span>{q.sourceFile}</span>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        <AttemptsMonitorTab
+          attempts={attempts}
+          sharedQuizzes={sharedQuizzes}
+          onReload={loadAdminData}
+          onError={setError}
+          onToast={showToast}
+          title="All Platform Student Attempts & Anti-Cheat Log"
+        />
       )}
 
-      {/* Tab 3: Shared Quiz URLs */}
+      {/* Tab 3: All Shared Quiz URLs */}
       {activeTab === 'quizzes' && (
-        <div className="card section-stack">
-          <div className="row-between">
-            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
-              Published Student Quiz URLs
-            </h3>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onGoToGenerator}>
-              <Plus size={14} />
-              <span>New Repo Quiz URL</span>
-            </button>
-          </div>
-
-          {sharedQuizzes.length === 0 ? (
-            <p className="field-hint">
-              No shared quizzes created yet. Generate MCQs from any repository, then click &quot;Create Student URL&quot;.
-            </p>
-          ) : (
-            <div className="admin-list">
-              {sharedQuizzes.map((qz) => {
-                const url = buildSharedQuizUrl(qz.id);
-                const qCount = Array.isArray(qz.questions) ? qz.questions.length : 0;
-                return (
-                  <div key={qz.id} className="review-item">
-                    <div className="row-between">
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span>{qz.title}</span>
-                          <span className="badge badge-blue">{qCount} Qs</span>
-                          <span className="badge badge-neutral">
-                            <Clock size={12} />
-                            <span>{qz.time_limit_minutes ? `${qz.time_limit_minutes} min` : 'Full Time'}</span>
-                          </span>
-                          {qz.strict_proctoring && <span className="badge badge-hard">Anti-Cheat ON</span>}
-                          <span className={`badge ${qz.is_active ? 'badge-easy' : 'badge-neutral'}`}>
-                            {qz.is_active ? 'Open' : 'Closed'}
-                          </span>
-                        </div>
-                        <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                          {qz.repo_full_name} · {formatDateTime(qz.created_at)}
-                        </div>
-                        {Array.isArray(qz.assigned_emails) && qz.assigned_emails.length > 0 && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                            <Mail size={12} />
-                            <span className="mono">Assigned to: {qz.assigned_emails.join(', ')}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleCopyQuizUrl(qz.id)}>
-                          {copiedQuizId === qz.id ? <Check size={14} /> : <Copy size={14} />}
-                          <span>{copiedQuizId === qz.id ? 'Copied!' : 'Copy URL'}</span>
-                        </button>
-                        <a
-                          href={url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-ghost btn-sm"
-                          title="Open quiz URL"
-                        >
-                          <ExternalLink size={14} />
-                        </a>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleToggleQuizActive(qz)}>
-                          {qz.is_active ? 'Close' : 'Reopen'}
-                        </button>
-                        <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => handleDeleteQuiz(qz.id)}>
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <SharedQuizzesTab
+          sharedQuizzes={sharedQuizzes}
+          onGoToGenerator={onGoToGenerator}
+          onReload={loadAdminData}
+          onError={setError}
+          onToast={showToast}
+          title="All Published Student Quiz URLs"
+          showCreator
+        />
       )}
 
       {/* Tab 4: API Request Limits & Config */}

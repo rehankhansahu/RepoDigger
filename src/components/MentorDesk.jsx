@@ -1,0 +1,181 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  GraduationCap,
+  Link2,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+} from 'lucide-react';
+import {
+  fetchAdminSharedQuizzes,
+  fetchAllQuizAttempts,
+  subscribeAdminUpdates,
+} from '../services/supabaseClient.js';
+import { AttemptsMonitorTab, SharedQuizzesTab } from './QuizManagementPanels.jsx';
+
+export function MentorDesk({ currentUser, onGoToGenerator }) {
+  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'attempts'
+  const [sharedQuizzes, setSharedQuizzes] = useState([]);
+  const [attempts, setAttempts] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3500);
+  };
+
+  const loadMentorData = useCallback(async () => {
+    if (!currentUser?.id) return;
+    setIsLoading(true);
+    setError('');
+    try {
+      const quizzes = await fetchAdminSharedQuizzes({ createdBy: currentUser.id });
+      const quizIds = quizzes.map((q) => q.id);
+      const atts = await fetchAllQuizAttempts({ quizIds });
+      setSharedQuizzes(quizzes);
+      setAttempts(atts);
+    } catch (err) {
+      setError(err?.message || 'Failed to load Mentor Desk data.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    loadMentorData();
+    const unsubscribe = subscribeAdminUpdates({
+      onAttemptChange: () => {
+        loadMentorData();
+      },
+    });
+    return unsubscribe;
+  }, [loadMentorData]);
+
+  const cheatingCount = useMemo(
+    () => attempts.filter((a) => a.status === 'terminated_cheating').length,
+    [attempts]
+  );
+
+  const avgScorePct = useMemo(() => {
+    const completed = attempts.filter((a) => a.total_questions > 0);
+    if (completed.length === 0) return '—';
+    const sum = completed.reduce((acc, a) => acc + (a.score / a.total_questions) * 100, 0);
+    return `${Math.round(sum / completed.length)}%`;
+  }, [attempts]);
+
+  return (
+    <section className="section-stack">
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: '18px' }}>
+          <div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+              <span className="badge badge-blue">
+                <GraduationCap size={13} />
+                <span>Mentor Desk</span>
+              </span>
+              <span className="badge badge-neutral mono">{currentUser?.email}</span>
+            </div>
+            <h2 className="card-title">Mentor Desk</h2>
+            <p className="card-subtitle">
+              Create repository quizzes, assign student emails &amp; time limits, and review student answers or anti-cheat alerts.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadMentorData} disabled={isLoading}>
+              <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
+              <span>Refresh</span>
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onGoToGenerator}>
+              <Plus size={15} />
+              <span>Generate Repo Quiz &amp; URL</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="stats-grid">
+          <div className="stat-tile">
+            <div className="stat-label">My Quiz URLs</div>
+            <div className="stat-value">{sharedQuizzes.length}</div>
+          </div>
+          <div className="stat-tile">
+            <div className="stat-label">Student Attempts</div>
+            <div className="stat-value">{attempts.length}</div>
+          </div>
+          <div className="stat-tile">
+            <div className="stat-label">Cheating Alerts</div>
+            <div
+              className="stat-value"
+              style={{ color: cheatingCount > 0 ? 'var(--danger-text)' : 'var(--success-text)' }}
+            >
+              {cheatingCount}
+            </div>
+          </div>
+          <div className="stat-tile">
+            <div className="stat-label">Avg. Score</div>
+            <div className="stat-value">{avgScorePct}</div>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {toast && (
+        <div className="alert alert-success" role="status">
+          <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      <div className="admin-tabs">
+        <button
+          type="button"
+          className={`step-pill clickable ${activeTab === 'quizzes' ? 'active' : ''}`}
+          onClick={() => setActiveTab('quizzes')}
+        >
+          <Link2 size={15} />
+          <span>My Quiz URLs ({sharedQuizzes.length})</span>
+        </button>
+        <button
+          type="button"
+          className={`step-pill clickable ${activeTab === 'attempts' ? 'active' : ''}`}
+          onClick={() => setActiveTab('attempts')}
+        >
+          <ShieldAlert size={15} />
+          <span>Student Attempts &amp; Alerts ({attempts.length})</span>
+        </button>
+      </div>
+
+      {activeTab === 'quizzes' && (
+        <SharedQuizzesTab
+          sharedQuizzes={sharedQuizzes}
+          onGoToGenerator={onGoToGenerator}
+          onReload={loadMentorData}
+          onError={setError}
+          onToast={showToast}
+          title="My Published Quiz URLs"
+        />
+      )}
+
+      {activeTab === 'attempts' && (
+        <AttemptsMonitorTab
+          attempts={attempts}
+          sharedQuizzes={sharedQuizzes}
+          onReload={loadMentorData}
+          onError={setError}
+          onToast={showToast}
+          title="Student Attempts on My Quizzes"
+        />
+      )}
+    </section>
+  );
+}

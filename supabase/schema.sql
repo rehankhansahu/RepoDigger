@@ -10,7 +10,7 @@ create table if not exists public.profiles (
   email text unique not null,
   full_name text,
   avatar_url text,
-  role text not null default 'user' check (role in ('user', 'admin')),
+  role text not null default 'user' check (role in ('user', 'teacher', 'admin')),
   is_active boolean not null default true,
   is_restricted boolean not null default false,
   created_at timestamptz not null default now(),
@@ -89,9 +89,29 @@ as $$
   );
 $$;
 
+-- Private helper: checks whether current authenticated user is an active, unrestricted teacher or admin
+create or replace function private.is_teacher_or_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select (select auth.uid()) is not null and exists (
+    select 1
+    from public.profiles
+    where id = (select auth.uid())
+      and role in ('teacher', 'admin')
+      and is_active = true
+      and is_restricted = false
+  );
+$$;
+
 grant usage on schema private to authenticated;
 grant execute on function private.is_admin() to authenticated;
+grant execute on function private.is_teacher_or_admin() to authenticated;
 revoke all on function private.is_admin() from public, anon;
+revoke all on function private.is_teacher_or_admin() from public, anon;
 
 -- Trigger function: creates/updates public.profiles when a user signs in via Google OAuth
 create or replace function private.handle_auth_user_upsert()
@@ -219,18 +239,34 @@ create policy "Authenticated active users read active shared quizzes"
   );
 
 drop policy if exists "Admins manage shared quizzes" on public.shared_quizzes;
-create policy "Admins manage shared quizzes"
+create policy "Admins and teachers manage shared quizzes"
   on public.shared_quizzes for all
   to authenticated
-  using (private.is_admin())
-  with check (private.is_admin());
+  using (
+    private.is_admin()
+    or (private.is_teacher_or_admin() and created_by = (select auth.uid()))
+  )
+  with check (
+    private.is_admin()
+    or (private.is_teacher_or_admin() and created_by = (select auth.uid()))
+  );
 
 -- Quiz Attempts Policies
 drop policy if exists "Students read own attempts and admins read all" on public.quiz_attempts;
-create policy "Students read own attempts and admins read all"
+create policy "Students read own attempts, teachers read own quiz attempts, admins read all"
   on public.quiz_attempts for select
   to authenticated
-  using ((select auth.uid()) = user_id or private.is_admin());
+  using (
+    (select auth.uid()) = user_id
+    or private.is_admin()
+    or (
+      private.is_teacher_or_admin()
+      and exists (
+        select 1 from public.shared_quizzes sq
+        where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
+      )
+    )
+  );
 
 drop policy if exists "Students insert own attempts" on public.quiz_attempts;
 create policy "Students insert own attempts"
@@ -252,10 +288,19 @@ create policy "Students update own active attempts or admin updates"
   );
 
 drop policy if exists "Admins delete attempts" on public.quiz_attempts;
-create policy "Admins delete attempts"
+create policy "Admins and owning teachers delete attempts"
   on public.quiz_attempts for delete
   to authenticated
-  using (private.is_admin());
+  using (
+    private.is_admin()
+    or (
+      private.is_teacher_or_admin()
+      and exists (
+        select 1 from public.shared_quizzes sq
+        where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
+      )
+    )
+  );
 
 -- Enable Realtime for Admin live monitoring (attempts/cheating alerts & user registrations)
 do $$

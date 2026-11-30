@@ -205,9 +205,14 @@ export async function fetchAndSyncUserProfile(user) {
     if (updated) profile = updated;
   }
 
+  const isAdmin = profile.role === 'admin' || allowlistedAdmin;
+  const isTeacher = profile.role === 'teacher';
+
   return {
     ...profile,
-    isAdmin: profile.role === 'admin' || allowlistedAdmin,
+    isAdmin,
+    isTeacher,
+    canMentor: isAdmin || isTeacher,
     restrictionReason: restrictedRow?.reason || '',
     blocked: !profile.is_active || profile.is_restricted || Boolean(restrictedRow),
   };
@@ -232,6 +237,20 @@ export async function setUserActiveStatus(userId, isActive) {
   const { data, error } = await supabase
     .from('profiles')
     .update({ is_active: Boolean(isActive) })
+    .eq('id', userId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function setUserRole(userId, role) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const normalizedRole = role === 'teacher' ? 'teacher' : 'user';
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ role: normalizedRole })
     .eq('id', userId)
     .select()
     .single();
@@ -410,13 +429,17 @@ export async function fetchSharedQuizById(quizId) {
   return data;
 }
 
-export async function fetchAdminSharedQuizzes() {
+export async function fetchAdminSharedQuizzes({ createdBy = null } = {}) {
   const supabase = getSupabase();
   if (!supabase) return [];
-  const { data, error } = await supabase
+  let query = supabase
     .from('shared_quizzes')
     .select('*')
     .order('created_at', { ascending: false });
+  if (createdBy) {
+    query = query.eq('created_by', createdBy);
+  }
+  const { data, error } = await query;
   if (error) throw error;
   return data || [];
 }
@@ -601,14 +624,21 @@ export async function deleteQuizAttempt(attemptId) {
   if (error) throw error;
 }
 
-export async function fetchAllQuizAttempts() {
+export async function fetchAllQuizAttempts({ quizIds = null } = {}) {
   const supabase = getSupabase();
   if (!supabase) return [];
-  const { data, error } = await supabase
+  if (Array.isArray(quizIds) && quizIds.length === 0) {
+    return [];
+  }
+  let query = supabase
     .from('quiz_attempts')
     .select('*')
     .order('started_at', { ascending: false })
     .limit(200);
+  if (Array.isArray(quizIds)) {
+    query = query.in('quiz_id', quizIds);
+  }
+  const { data, error } = await query;
   if (error) throw error;
   return data || [];
 }

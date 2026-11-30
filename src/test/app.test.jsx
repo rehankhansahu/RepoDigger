@@ -52,6 +52,12 @@ const setUserActiveStatusMock = vi.fn(async (userId, isActive) => {
   return found;
 });
 
+const setUserRoleMock = vi.fn(async (userId, role) => {
+  const found = mockSupabaseState.allProfiles.find((p) => p.id === userId);
+  if (found) found.role = role;
+  return found;
+});
+
 vi.mock('../services/supabaseClient.js', () => ({
   isSupabaseConfigured: () => mockSupabaseState.configured,
   getSupabaseConfig: () => ({
@@ -83,6 +89,7 @@ vi.mock('../services/supabaseClient.js', () => ({
   fetchAndSyncUserProfile: vi.fn(async () => mockSupabaseState.profile),
   fetchAllProfiles: vi.fn(async () => mockSupabaseState.allProfiles),
   setUserActiveStatus: (...args) => setUserActiveStatusMock(...args),
+  setUserRole: (...args) => setUserRoleMock(...args),
   fetchRestrictedEmails: vi.fn(async () => mockSupabaseState.restrictedEmails),
   restrictEmail: (...args) => restrictEmailMock(...args),
   unrestrictEmail: vi.fn(),
@@ -294,7 +301,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('Instructor Control Center')).toBeInTheDocument();
+      expect(screen.getByText('Admin Control Center')).toBeInTheDocument();
       expect(screen.getByText('Ali Raza')).toBeInTheDocument();
     });
 
@@ -469,7 +476,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
 
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText('Instructor Control Center')).toBeInTheDocument();
+      expect(screen.getByText('Admin Control Center')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Attempts & Cheating Alerts/i }));
@@ -484,6 +491,49 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     await waitFor(() => {
       expect(deleteQuizAttemptMock).toHaveBeenCalledWith('att_saved_1');
     });
+  });
+
+  it('renders separate Mentor Desk for teachers without Admin Portal access', async () => {
+    mockSupabaseState.session = {
+      user: { id: 'teacher1', email: 'mentor@gmail.com', user_metadata: { full_name: 'Prof. Ayesha' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'teacher1',
+      email: 'mentor@gmail.com',
+      full_name: 'Prof. Ayesha',
+      role: 'teacher',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: true,
+      canMentor: true,
+      blocked: false,
+    };
+    mockSupabaseState.sharedQuizzes = [
+      {
+        id: 'qz_mentor_1',
+        title: 'API Architecture Quiz',
+        repo_full_name: 'acme/api',
+        questions: [],
+        strict_proctoring: true,
+        is_active: true,
+        created_by: 'teacher1',
+        created_by_email: 'mentor@gmail.com',
+        created_at: '2026-11-30T11:00:00Z',
+      },
+    ];
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Desk' })).toBeInTheDocument();
+      expect(screen.getByText('API Architecture Quiz')).toBeInTheDocument();
+    });
+
+    // Teacher sees User Portal and Mentor Desk buttons, but NOT Admin Portal
+    expect(screen.getByRole('button', { name: /User Portal/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Mentor Desk/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Admin Portal/i })).not.toBeInTheDocument();
   });
 
   it('allows Admin ShareQuizPanel to generate different questions, assign specific email, and set specific time', async () => {

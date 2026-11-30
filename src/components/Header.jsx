@@ -1,4 +1,4 @@
-import { Activity, KeyRound, LogOut, Moon, ShieldCheck, Sun, User } from 'lucide-react';
+import { Activity, GraduationCap, KeyRound, LogOut, Moon, ShieldCheck, Sun, User } from 'lucide-react';
 import { t } from '../utils/i18n.js';
 import { useApiStats } from '../utils/apiStats.js';
 
@@ -35,6 +35,7 @@ export function Header({
   onLogoClick,
   user = null,
   isAdmin = false,
+  isTeacher = false,
   activePortal = 'user',
   onSwitchPortal,
   onSignOut,
@@ -76,7 +77,7 @@ export function Header({
             </span>
           </span>
 
-          {user && isAdmin && onSwitchPortal && !lockNavigation && (
+          {user && (isAdmin || isTeacher) && onSwitchPortal && !lockNavigation && (
             <>
               <button
                 type="button"
@@ -88,16 +89,26 @@ export function Header({
               </button>
               <button
                 type="button"
-                className={`icon-btn ${activePortal === 'admin' ? 'active-status' : ''}`}
-                onClick={() => onSwitchPortal('admin')}
+                className={`icon-btn ${activePortal === 'mentor' ? 'active-status' : ''}`}
+                onClick={() => onSwitchPortal('mentor')}
               >
-                <ShieldCheck size={15} />
-                <span>Admin Portal</span>
+                <GraduationCap size={15} />
+                <span>Mentor Desk</span>
               </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className={`icon-btn ${activePortal === 'admin' ? 'active-status' : ''}`}
+                  onClick={() => onSwitchPortal('admin')}
+                >
+                  <ShieldCheck size={15} />
+                  <span>Admin Portal</span>
+                </button>
+              )}
             </>
           )}
 
-          {user && !isAdmin && (
+          {user && !isAdmin && !isTeacher && (
             <span className="badge badge-blue" style={{ padding: '6px 10px' }}>
               <User size={13} />
               <span>User Portal</span>
