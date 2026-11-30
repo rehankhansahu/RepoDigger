@@ -130,7 +130,7 @@ export function AuthStep({
             )}
           </div>
           <h2 className="card-title">
-            {isSharedQuizPending ? 'Sign In Required for Proctored Quiz' : 'Welcome to Repo Quiz Generator'}
+            {isSharedQuizPending ? 'Sign In Required for Proctored Quiz' : 'Welcome to RepoDigger'}
           </h2>
           <p className="card-subtitle">
             {isSharedQuizPending

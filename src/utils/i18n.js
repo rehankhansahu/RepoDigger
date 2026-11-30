@@ -3,8 +3,8 @@
 
 export const TRANSLATIONS = {
   en: {
-    appName: 'Repo Quiz Generator',
-    appTagline: 'Code-grounded MCQs from any GitHub repository',
+    appName: 'RepoDigger',
+    appTagline: 'Dig into any codebase. Test real mastery.',
     header: {
       apiKeys: 'API Keys',
       keySaved: 'Key Saved',
@@ -184,8 +184,8 @@ export const TRANSLATIONS = {
     },
   },
   hinglish: {
-    appName: 'Repo Quiz Generator',
-    appTagline: 'Kisi bhi GitHub repo ke real code se MCQs banayein',
+    appName: 'RepoDigger',
+    appTagline: 'Kisi bhi GitHub repo me dig karein aur real mastery test karein',
     header: {
       apiKeys: 'API Keys',
       keySaved: 'Key Saved Hai',

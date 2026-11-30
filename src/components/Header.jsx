@@ -1,6 +1,32 @@
-import { Activity, Code2, KeyRound, LogOut, Moon, ShieldCheck, Sun, User } from 'lucide-react';
+import { Activity, KeyRound, LogOut, Moon, ShieldCheck, Sun, User } from 'lucide-react';
 import { t } from '../utils/i18n.js';
 import { useApiStats } from '../utils/apiStats.js';
+
+function RepoDiggerLogo() {
+  return (
+    <svg
+      width="23"
+      height="23"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {/* Git branch & commit nodes */}
+      <circle cx="5.5" cy="6" r="2" />
+      <circle cx="5.5" cy="18" r="2" />
+      <path d="M5.5 8v8" />
+      <path d="M5.5 15c0-2.2 1.8-3 4.2-3" />
+      <circle cx="11.5" cy="12" r="1.7" stroke="#93C5FD" />
+      {/* Pickaxe / digger */}
+      <path d="M15 7l4.8 11.8" />
+      <path d="M10.8 9.6Q15 5.4 19.6 6.4" />
+    </svg>
+  );
+}
 
 export function Header({
   theme,
@@ -29,7 +55,7 @@ export function Header({
           title={t('en', 'appName')}
         >
           <span className="brand-icon" aria-hidden="true">
-            <Code2 size={22} />
+            <RepoDiggerLogo />
           </span>
           <div>
             <h1 className="brand-title">{t('en', 'appName')}</h1>

@@ -23,7 +23,7 @@ export function buildResultReportText({
 
   const lines = [
     '============================================================',
-    'REPO QUIZ GENERATOR - QUIZ RESULT',
+    'REPODIGGER - QUIZ RESULT',
     '============================================================',
     `Repository     : ${repoFullName || 'N/A'}`,
     `Repository URL : ${resolvedUrl || 'N/A'}`,
