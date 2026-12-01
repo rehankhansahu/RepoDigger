@@ -462,7 +462,7 @@ export function AuthStep({
                   flexDirection: 'column',
                   justifyContent: 'space-between',
                   gap: '14px',
-                  border: '1.5px solid var(--border-subtle)',
+                  border: '1.5px solid var(--primary-300, var(--border-subtle))',
                   minWidth: 0,
                 }}
               >
@@ -474,11 +474,11 @@ export function AuthStep({
                       gap: '8px',
                       fontSize: '1rem',
                       fontWeight: 700,
-                      color: 'var(--text-primary)',
+                      color: 'var(--primary-600)',
                       marginBottom: '6px',
                     }}
                   >
-                    <Code2 size={18} style={{ color: 'var(--primary-600)' }} />
+                    <Code2 size={18} />
                     <span>Self Practice Test (No Sign-In)</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
@@ -487,7 +487,7 @@ export function AuthStep({
                 </div>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-primary btn-sm"
                   onClick={() => onStartSelfPractice?.()}
                   disabled={isSigningIn}
                   style={{
@@ -495,7 +495,6 @@ export function AuthStep({
                     borderRadius: '9px',
                     whiteSpace: 'normal',
                     textAlign: 'left',
-                    fontWeight: 700,
                   }}
                 >
                   <Code2 size={14} />
