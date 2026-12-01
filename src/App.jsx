@@ -863,10 +863,15 @@ export function App() {
           ) : activePortal === 'mentor' && canMentor ? (
             <MentorDesk
               currentUser={session.user}
-              onGoToGenerator={() => {
+              onGoToGenerator={(prefillRepoUrl = '') => {
                 clearSharedQuizUrlParam();
                 setActivePortal('user');
-                setCurrentStep(geminiKey ? 'repo' : 'settings');
+                if (typeof prefillRepoUrl === 'string' && prefillRepoUrl.trim()) {
+                  setRepoUrl(prefillRepoUrl.trim());
+                  setCurrentStep(geminiKey ? 'mode' : 'settings');
+                } else {
+                  setCurrentStep(geminiKey ? 'repo' : 'settings');
+                }
               }}
             />
           ) : sharedQuizLoading ? (

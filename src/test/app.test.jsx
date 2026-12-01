@@ -604,6 +604,23 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     expect(screen.getByRole('button', { name: /User Portal/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Mentor Desk/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Admin Portal/i })).not.toBeInTheDocument();
+
+    // Permanent demo repo dropdown includes all 3 repos and launches demo quiz
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaDemoKey');
+    const demoSelect = screen.getByLabelText(/Demo Repositories/i);
+    expect(demoSelect).toHaveValue('https://github.com/elementalsouls/Claude-BugHunter');
+    fireEvent.change(demoSelect, {
+      target: { value: 'https://github.com/mjmirza/app-store-compliance' },
+    });
+    expect(demoSelect).toHaveValue('https://github.com/mjmirza/app-store-compliance');
+    fireEvent.change(demoSelect, {
+      target: { value: 'https://github.com/cursor/plugins' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Start Demo Quiz/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Select GitHub Repository|Choose Quiz Mode|API Key Settings/i)).toBeInTheDocument();
+    });
   });
 
   it('allows Admin ShareQuizPanel to generate different questions, assign specific email, and set specific time', async () => {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
+  FolderGit2,
   GraduationCap,
   Link2,
   Plus,
@@ -15,10 +17,26 @@ import {
 } from '../services/supabaseClient.js';
 import { AttemptsMonitorTab, SharedQuizzesTab } from './QuizManagementPanels.jsx';
 
+export const MENTOR_DEMO_REPOS = [
+  {
+    label: 'elementalsouls/Claude-BugHunter',
+    url: 'https://github.com/elementalsouls/Claude-BugHunter',
+  },
+  {
+    label: 'cursor/plugins',
+    url: 'https://github.com/cursor/plugins',
+  },
+  {
+    label: 'mjmirza/app-store-compliance',
+    url: 'https://github.com/mjmirza/app-store-compliance',
+  },
+];
+
 export function MentorDesk({ currentUser, onGoToGenerator }) {
   const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'attempts'
   const [sharedQuizzes, setSharedQuizzes] = useState([]);
   const [attempts, setAttempts] = useState([]);
+  const [selectedDemoRepo, setSelectedDemoRepo] = useState(MENTOR_DEMO_REPOS[0].url);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -87,7 +105,7 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
               <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
               <span>Refresh</span>
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onGoToGenerator}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onGoToGenerator?.('')}>
               <Plus size={15} />
               <span>Generate Repo Quiz &amp; URL</span>
             </button>
@@ -115,6 +133,40 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
           <div className="stat-tile">
             <div className="stat-label">Avg. Score</div>
             <div className="stat-value">{avgScorePct}</div>
+          </div>
+        </div>
+
+        {/* Saved Demo Repositories Selector */}
+        <div className="card-subtle" style={{ marginTop: '14px', display: 'grid', gap: '8px' }}>
+          <label
+            htmlFor="mentor-demo-repo-select"
+            className="field-label"
+            style={{ justifyContent: 'flex-start', gap: '6px' }}
+          >
+            <FolderGit2 size={15} style={{ color: 'var(--primary-600)' }} />
+            <span>Demo Repositories</span>
+          </label>
+          <div className="input-row">
+            <select
+              id="mentor-demo-repo-select"
+              className="select-input mono"
+              value={selectedDemoRepo}
+              onChange={(e) => setSelectedDemoRepo(e.target.value)}
+            >
+              {MENTOR_DEMO_REPOS.map((repo) => (
+                <option key={repo.url} value={repo.url}>
+                  {repo.label} — {repo.url}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onGoToGenerator?.(selectedDemoRepo)}
+            >
+              <span>Start Demo Quiz</span>
+              <ArrowRight size={15} />
+            </button>
           </div>
         </div>
       </div>
@@ -155,7 +207,7 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
       {activeTab === 'quizzes' && (
         <SharedQuizzesTab
           sharedQuizzes={sharedQuizzes}
-          onGoToGenerator={onGoToGenerator}
+          onGoToGenerator={() => onGoToGenerator?.('')}
           onReload={loadMentorData}
           onError={setError}
           onToast={showToast}
