@@ -7,7 +7,13 @@ const repoName = process.env.GITHUB_REPOSITORY?.split('/')[1];
 const isUserOrOrgSite = repoName?.endsWith('.github.io');
 const base =
   process.env.VITE_BASE_PATH ||
-  (repoName ? (isUserOrOrgSite ? '/' : `/${repoName}/`) : '/RepoDigger/');
+  (process.env.RENDER
+    ? '/'
+    : repoName
+      ? isUserOrOrgSite
+        ? '/'
+        : `/${repoName}/`
+      : '/RepoDigger/');
 
 export default defineConfig({
   plugins: [react()],
