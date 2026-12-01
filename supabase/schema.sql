@@ -12,6 +12,7 @@ create table if not exists public.profiles (
   avatar_url text,
   role text not null default 'user' check (role in ('user', 'teacher', 'admin')),
   is_active boolean not null default true,
+  is_signed_in boolean not null default true,
   is_restricted boolean not null default false,
   created_at timestamptz not null default now(),
   last_seen_at timestamptz not null default now()
@@ -133,13 +134,14 @@ begin
   select exists (select 1 from public.restricted_emails where lower(email) = v_email) into v_restricted;
   v_role := case when v_email = 'sahurehan2032@gmail.com' then 'admin' else 'user' end;
 
-  insert into public.profiles (id, email, full_name, avatar_url, role, is_restricted, last_seen_at)
-  values (new.id, v_email, v_name, v_avatar, v_role, coalesce(v_restricted, false), now())
+  insert into public.profiles (id, email, full_name, avatar_url, role, is_signed_in, is_restricted, last_seen_at)
+  values (new.id, v_email, v_name, v_avatar, v_role, true, coalesce(v_restricted, false), now())
   on conflict (id) do update set
     email = excluded.email,
     full_name = coalesce(nullif(excluded.full_name, ''), public.profiles.full_name),
     avatar_url = coalesce(nullif(excluded.avatar_url, ''), public.profiles.avatar_url),
     role = case when v_email = 'sahurehan2032@gmail.com' then 'admin' else public.profiles.role end,
+    is_signed_in = true,
     is_restricted = public.profiles.is_restricted or coalesce(v_restricted, false),
     last_seen_at = now();
 

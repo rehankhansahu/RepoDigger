@@ -321,6 +321,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
         full_name: 'Ali Raza',
         role: 'user',
         is_active: true,
+        is_signed_in: false,
         is_restricted: false,
         last_seen_at: '2026-11-30T09:00:00Z',
       },
@@ -330,6 +331,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
         full_name: 'Prof. Ayesha',
         role: 'teacher',
         is_active: true,
+        is_signed_in: true,
         is_restricted: false,
         last_seen_at: '2026-11-30T09:05:00Z',
       },
@@ -356,6 +358,8 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.getByText('Prof. Ayesha')).toBeInTheDocument();
       expect(screen.getByText(/Student Email:/i)).toBeInTheDocument();
       expect(screen.getByText(/Mentor Email:/i)).toBeInTheDocument();
+      expect(screen.getByText('Signed Out')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Deactivate/i })).not.toBeInTheDocument();
     });
 
     // Filter to Mentors / Teachers only

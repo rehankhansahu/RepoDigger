@@ -502,7 +502,7 @@ export function App() {
   };
 
   const handleSignOut = async () => {
-    await signOutUser();
+    await signOutUser(session?.user?.id || null);
     setSession(null);
     setUserProfile(null);
     setActivePortal('user');

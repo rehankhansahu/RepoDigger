@@ -14,8 +14,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   User,
-  UserCheck,
-  UserX,
   Users,
 } from 'lucide-react';
 import {
@@ -26,7 +24,6 @@ import {
   getSupabaseConfig,
   restrictEmail,
   saveSupabaseConfig,
-  setUserActiveStatus,
   subscribeAdminUpdates,
   unrestrictEmail,
 } from '../services/supabaseClient.js';
@@ -157,24 +154,6 @@ export function AdminPortal({
       );
     });
   }, [profiles, searchQuery, roleFilter, isMentorProfile]);
-
-  const handleToggleUserActive = async (profile) => {
-    if (profile.id === currentUser?.id) {
-      setError('You cannot deactivate your own active Admin account.');
-      return;
-    }
-    try {
-      await setUserActiveStatus(profile.id, !profile.is_active);
-      showToast(
-        !profile.is_active
-          ? `Reactivated ${profile.email}`
-          : `Deactivated ${profile.email}`
-      );
-      await loadAdminData();
-    } catch (err) {
-      setError(err?.message || 'Could not update user status.');
-    }
-  };
 
   const handleToggleRestrictProfile = async (profile) => {
     if (profile.id === currentUser?.id) {
@@ -474,9 +453,13 @@ export function AdminPortal({
                               )}
                               <span>{roleLabel}</span>
                             </span>
-                            {!p.is_active && <span className="badge badge-medium">Deactivated</span>}
                             {isRestricted && <span className="badge badge-hard">Restricted</span>}
-                            {p.is_active && !isRestricted && <span className="badge badge-easy">Active</span>}
+                            {!isRestricted && p.is_signed_in === false && (
+                              <span className="badge badge-medium">Signed Out</span>
+                            )}
+                            {!isRestricted && p.is_signed_in !== false && (
+                              <span className="badge badge-easy">Active</span>
+                            )}
                           </div>
                           <div className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                             <strong>{emailPrefix}:</strong> {p.email} · Last seen {formatDateTime(p.last_seen_at)}
@@ -486,14 +469,6 @@ export function AdminPortal({
 
                       {!isSelf && (
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className={`btn btn-sm ${p.is_active ? 'btn-secondary' : 'btn-primary'}`}
-                            onClick={() => handleToggleUserActive(p)}
-                          >
-                            {p.is_active ? <UserX size={14} /> : <UserCheck size={14} />}
-                            <span>{p.is_active ? 'Deactivate' : 'Activate'}</span>
-                          </button>
                           <button
                             type="button"
                             className={`btn btn-sm ${isRestricted ? 'btn-secondary' : 'btn-danger-outline'}`}

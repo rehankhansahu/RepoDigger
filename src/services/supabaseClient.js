@@ -133,9 +133,27 @@ export async function signInWithGoogle() {
   return data.url;
 }
 
-export async function signOutUser() {
+export async function signOutUser(userId = null) {
   const supabase = getSupabase();
   if (!supabase) return;
+  try {
+    let targetUserId = userId;
+    if (!targetUserId) {
+      const { data } = await supabase.auth.getUser();
+      targetUserId = data?.user?.id || null;
+    }
+    if (targetUserId) {
+      await supabase
+        .from('profiles')
+        .update({
+          is_signed_in: false,
+          last_seen_at: new Date().toISOString(),
+        })
+        .eq('id', targetUserId);
+    }
+  } catch {
+    // Do not block auth sign-out if profile status update fails
+  }
   await supabase.auth.signOut();
 }
 
@@ -180,6 +198,7 @@ export async function fetchAndSyncUserProfile(user) {
       avatar_url: avatarUrl,
       role: allowlistedAdmin ? 'admin' : 'user',
       is_active: true,
+      is_signed_in: true,
       is_restricted: Boolean(restrictedRow),
       last_seen_at: new Date().toISOString(),
     };
@@ -193,6 +212,7 @@ export async function fetchAndSyncUserProfile(user) {
   } else {
     const updates = {
       last_seen_at: new Date().toISOString(),
+      is_signed_in: true,
       full_name: profile.full_name || fullName,
       avatar_url: profile.avatar_url || avatarUrl,
     };
