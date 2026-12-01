@@ -146,7 +146,7 @@ export function AuthStep({
   }
 
   return (
-    <section className="card" style={{ maxWidth: '840px', margin: '12px auto', padding: '28px' }}>
+    <section className="card" style={{ maxWidth: '840px', margin: '6px auto', padding: '22px 24px' }}>
       <div className="section-stack" style={{ gap: '20px' }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
           <div className="row-between" style={{ marginBottom: '10px' }}>

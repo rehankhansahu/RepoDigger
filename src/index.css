@@ -168,8 +168,8 @@ pre,
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  min-height: 62px;
-  padding: 8px 20px;
+  min-height: 54px;
+  padding: 6px 20px;
 }
 
 .brand {
@@ -368,14 +368,14 @@ html[data-theme='dark'] .icon-btn.active-status {
 /* Main Content */
 .app-main {
   flex: 1;
-  padding: 18px 0 24px;
+  padding: 12px 0 8px;
 }
 
 /* Stepper */
 .stepper-wrap {
-  margin-bottom: 24px;
+  margin-bottom: 14px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: 2px;
 }
 
 .stepper {
@@ -460,7 +460,7 @@ html[data-theme='dark'] .step-pill.done {
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
-  padding: 28px;
+  padding: 20px 24px;
   box-shadow: var(--shadow-md);
   transition: background-color var(--transition), border-color var(--transition), box-shadow var(--transition);
 }
@@ -469,16 +469,16 @@ html[data-theme='dark'] .step-pill.done {
   background: var(--bg-subtle);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  padding: 18px;
+  padding: 14px 16px;
 }
 
 .card-header {
-  margin-bottom: 22px;
+  margin-bottom: 14px;
 }
 
 .card-title {
-  margin: 0 0 6px;
-  font-size: 1.45rem;
+  margin: 0 0 4px;
+  font-size: 1.38rem;
   font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--text-primary);
@@ -486,14 +486,14 @@ html[data-theme='dark'] .step-pill.done {
 
 .card-subtitle {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   color: var(--text-secondary);
 }
 
 .section-stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 .row-between {
@@ -509,8 +509,8 @@ html[data-theme='dark'] .step-pill.done {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 24px;
-  padding-top: 20px;
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--border-default);
   flex-wrap: wrap;
 }
@@ -1014,7 +1014,7 @@ html[data-theme='dark'] .source-pill {
 
 /* Footer */
 .app-footer {
-  padding: 22px 0 32px;
+  padding: 8px 0 14px;
   text-align: center;
   font-size: 1.05rem;
   font-weight: 500;
