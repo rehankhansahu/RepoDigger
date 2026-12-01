@@ -379,21 +379,22 @@ export function AuthStep({
           <div className="section-stack" style={{ gap: '16px' }}>
             <div className="row-between">
               <div>
-                <div style={{ fontWeight: 700, fontSize: '1.08rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ fontWeight: 700, fontSize: '1.05rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                   <User size={18} style={{ color: 'var(--primary-600)' }} />
                   <span>Choose User Portal Mode</span>
                 </div>
                 <p className="field-hint" style={{ margin: '4px 0 0' }}>
-                  Sign in with Google to either attempt a test assigned by your teacher or generate your own practice quiz.
+                  Select whether you want to attempt a teacher-assigned test or create your own practice quiz.
                 </p>
               </div>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-secondary btn-sm"
                 onClick={() => setShowUserPortalOptions(false)}
                 disabled={isSigningIn}
+                style={{ borderRadius: '9px' }}
               >
-                <ArrowLeft size={15} />
+                <ArrowLeft size={14} />
                 <span>Back</span>
               </button>
             </div>
@@ -401,63 +402,110 @@ export function AuthStep({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
                 gap: '14px',
               }}
             >
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => handleGoogleSignIn('assigned')}
-                disabled={isSigningIn}
-                style={{
-                  minHeight: '116px',
-                  padding: '20px',
-                  borderRadius: '14px',
-                  textAlign: 'left',
-                  flexDirection: 'column',
-                  alignItems: 'flex-start',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  boxShadow: '0 8px 24px rgba(37, 99, 235, 0.24)',
-                }}
-              >
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '1.05rem', fontWeight: 700 }}>
-                  {isSigningIn ? <Loader2 size={20} className="spin" /> : <ClipboardCheck size={20} />}
-                  <span>Sign in with Google &amp; Take Assigned Test</span>
-                </div>
-                <span style={{ fontSize: '0.86rem', fontWeight: 400, opacity: 0.92, lineHeight: 1.4 }}>
-                  Open quizzes assigned to your email by your teacher / sir with timer &amp; proctoring.
-                </span>
-              </button>
-
-              <button
-                type="button"
+              <div
                 className="card-subtle"
-                onClick={() => handleGoogleSignIn('self')}
-                disabled={isSigningIn}
                 style={{
-                  minHeight: '116px',
-                  padding: '20px',
+                  padding: '18px',
                   borderRadius: '14px',
-                  textAlign: 'left',
-                  cursor: isSigningIn ? 'wait' : 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
-                  alignItems: 'flex-start',
                   justifyContent: 'space-between',
-                  gap: '10px',
+                  gap: '14px',
                   border: '1.5px solid var(--primary-300, var(--border-subtle))',
+                  minWidth: 0,
                 }}
               >
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  <Code2 size={20} style={{ color: 'var(--primary-600)' }} />
-                  <span>Sign in with Google &amp; Take Self Practice Test</span>
+                <div>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      fontSize: '1rem',
+                      fontWeight: 700,
+                      color: 'var(--primary-600)',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <ClipboardCheck size={18} />
+                    <span>Assigned Test (Sir / Teacher)</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Sign in with Google to open timed &amp; proctored quizzes assigned to your email.
+                  </p>
                 </div>
-                <span style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                  Paste any GitHub repository URL and generate your own custom MCQs to practice.
-                </span>
-              </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleGoogleSignIn('assigned')}
+                  disabled={isSigningIn}
+                  style={{
+                    alignSelf: 'flex-start',
+                    borderRadius: '9px',
+                    whiteSpace: 'normal',
+                    textAlign: 'left',
+                  }}
+                >
+                  {isSigningIn ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+                  <span>Sign in &amp; Take Assigned Test</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+
+              <div
+                className="card-subtle"
+                style={{
+                  padding: '18px',
+                  borderRadius: '14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '14px',
+                  border: '1.5px solid var(--border-subtle)',
+                  minWidth: 0,
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      fontSize: '1rem',
+                      fontWeight: 700,
+                      color: 'var(--text-primary)',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <Code2 size={18} style={{ color: 'var(--primary-600)' }} />
+                    <span>Self Practice Test</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Sign in with Google and paste any GitHub repo URL to generate your own custom MCQs.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleGoogleSignIn('self')}
+                  disabled={isSigningIn}
+                  style={{
+                    alignSelf: 'flex-start',
+                    borderRadius: '9px',
+                    whiteSpace: 'normal',
+                    textAlign: 'left',
+                    fontWeight: 700,
+                  }}
+                >
+                  <Sparkles size={14} />
+                  <span>Sign in &amp; Take Self Test</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
             </div>
           </div>
         )}

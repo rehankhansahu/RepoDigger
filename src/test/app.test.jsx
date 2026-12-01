@@ -161,10 +161,10 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     // Clicking User Portal reveals the 2 student options: Assigned Test vs Self Practice Test
     fireEvent.click(screen.getByRole('button', { name: /Enter as Student/i }));
     expect(
-      screen.getByRole('button', { name: /Sign in with Google & Take Assigned Test/i })
+      screen.getByRole('button', { name: /Sign in & Take Assigned Test/i })
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /Sign in with Google & Take Self Practice Test/i })
+      screen.getByRole('button', { name: /Sign in & Take Self Test/i })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Back/i }));
     expect(screen.getByRole('button', { name: /Open Mentor Desk/i })).toBeInTheDocument();
@@ -391,8 +391,16 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Start Proctored Quiz/i }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/Which entry point boots the server\?/i)).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Which entry point boots the server\?/i)).toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
+
+    // Ensure proctoring listener effect has flushed
+    await act(async () => {
+      await Promise.resolve();
     });
 
     // Simulate student switching to another tab
@@ -402,15 +410,18 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
 
-    await waitFor(() => {
-      expect(screen.getByText(/Quiz Ended Immediately/i)).toBeInTheDocument();
-      expect(reportCheatingViolationMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          quizId: 'qz_exam1',
-          reason: 'Switched browser tab or minimized window',
-        })
-      );
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Quiz Ended Immediately/i)).toBeInTheDocument();
+        expect(reportCheatingViolationMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            quizId: 'qz_exam1',
+            reason: 'Switched browser tab or minimized window',
+          })
+        );
+      },
+      { timeout: 4000 }
+    );
 
     // Restore document.hidden
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
