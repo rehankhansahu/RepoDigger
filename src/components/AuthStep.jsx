@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   Database,
+  GraduationCap,
   Loader2,
   Lock,
   LogOut,
   ShieldCheck,
   Sparkles,
+  User,
 } from 'lucide-react';
 import {
   getSupabaseConfig,
@@ -110,13 +113,13 @@ export function AuthStep({
   }
 
   return (
-    <section className="card" style={{ maxWidth: '620px', margin: '12px auto' }}>
-      <div className="section-stack">
+    <section className="card" style={{ maxWidth: '840px', margin: '12px auto', padding: '28px' }}>
+      <div className="section-stack" style={{ gap: '20px' }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
-          <div className="row-between" style={{ marginBottom: '8px' }}>
-            <span className="badge badge-blue">
-              <ShieldCheck size={13} />
-              <span>User &amp; Admin Portal</span>
+          <div className="row-between" style={{ marginBottom: '10px' }}>
+            <span className="badge badge-blue" style={{ padding: '6px 12px', fontSize: '0.8rem' }}>
+              <ShieldCheck size={14} />
+              <span>User, Mentor &amp; Admin Portals</span>
             </span>
             {configured && !initialCfg.fromEnv && (
               <button
@@ -129,13 +132,13 @@ export function AuthStep({
               </button>
             )}
           </div>
-          <h2 className="card-title">
+          <h2 className="card-title" style={{ fontSize: '1.75rem', marginBottom: '6px' }}>
             {isSharedQuizPending ? 'Sign In Required for Proctored Quiz' : 'Welcome to RepoDigger'}
           </h2>
-          <p className="card-subtitle">
+          <p className="card-subtitle" style={{ fontSize: '1rem', lineHeight: 1.55 }}>
             {isSharedQuizPending
-              ? 'Sign in with your Google account to verify your identity and start the assigned quiz.'
-              : 'Sign in with Google to access the User Portal (generate & take quizzes) or Admin Portal (manage users, quiz links & live proctoring).'}
+              ? 'Sign in with your Google account to verify your identity, check your assigned timer, and start the quiz.'
+              : 'Dig into any GitHub repository with AI-generated, code-grounded MCQs, timed assessments, and live anti-cheat monitoring.'}
           </p>
         </div>
 
@@ -154,19 +157,162 @@ export function AuthStep({
         )}
 
         {configured && (
-          <div className="card-subtle section-stack" style={{ gap: '14px', textAlign: 'center', alignItems: 'center' }}>
+          <div className="section-stack" style={{ gap: '16px' }}>
+            {/* Large Primary Google Sign-In CTA */}
             <button
               type="button"
               className="btn btn-primary"
-              style={{ width: '100%', padding: '13px 20px', fontSize: '1rem' }}
+              style={{
+                width: '100%',
+                minHeight: '60px',
+                padding: '16px 24px',
+                fontSize: '1.12rem',
+                fontWeight: 700,
+                borderRadius: '14px',
+                boxShadow: '0 8px 24px rgba(37, 99, 235, 0.28)',
+              }}
               onClick={handleGoogleSignIn}
               disabled={isSigningIn}
             >
-              {isSigningIn ? <Loader2 size={18} className="spin" /> : <Sparkles size={18} />}
+              {isSigningIn ? <Loader2 size={22} className="spin" /> : <Sparkles size={22} />}
               <span>{isSigningIn ? 'Redirecting to Google...' : 'Sign in with Google'}</span>
+              {!isSigningIn && <ArrowRight size={20} />}
             </button>
-            <p className="field-hint">
-              Admin emails automatically unlock the <strong>Admin Portal</strong>; all other verified Google users enter the <strong>User Portal</strong>.
+
+            {/* 3 Large Role Entry Buttons */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: '12px',
+              }}
+            >
+              <button
+                type="button"
+                className="card-subtle"
+                onClick={handleGoogleSignIn}
+                disabled={isSigningIn}
+                style={{
+                  textAlign: 'left',
+                  padding: '18px',
+                  cursor: isSigningIn ? 'wait' : 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  border: '1.5px solid var(--border-subtle)',
+                  transition: 'transform 0.15s ease, border-color 0.15s ease',
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      color: 'var(--primary-600)',
+                      fontWeight: 700,
+                      fontSize: '1rem',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <User size={18} />
+                    <span>User Portal</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Generate MCQs from any GitHub repo or attempt quizzes assigned by your mentor.
+                  </p>
+                </div>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--primary-600)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  Enter as Student <ArrowRight size={14} />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="card-subtle"
+                onClick={handleGoogleSignIn}
+                disabled={isSigningIn}
+                style={{
+                  textAlign: 'left',
+                  padding: '18px',
+                  cursor: isSigningIn ? 'wait' : 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  border: '1.5px solid var(--border-subtle)',
+                  transition: 'transform 0.15s ease, border-color 0.15s ease',
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      color: 'var(--success-text)',
+                      fontWeight: 700,
+                      fontSize: '1rem',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <GraduationCap size={18} />
+                    <span>Mentor Desk</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    For Teachers: Publish timed &amp; proctored quiz links, assign emails, and export .txt reports.
+                  </p>
+                </div>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--success-text)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  Open Mentor Desk <ArrowRight size={14} />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="card-subtle"
+                onClick={handleGoogleSignIn}
+                disabled={isSigningIn}
+                style={{
+                  textAlign: 'left',
+                  padding: '18px',
+                  cursor: isSigningIn ? 'wait' : 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  border: '1.5px solid var(--border-subtle)',
+                  transition: 'transform 0.15s ease, border-color 0.15s ease',
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      color: 'var(--text-primary)',
+                      fontWeight: 700,
+                      fontSize: '1rem',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <ShieldCheck size={18} />
+                    <span>Admin Portal</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Manage Google accounts, assign Teacher roles, restrict emails, and audit cheating logs.
+                  </p>
+                </div>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  Admin Control <ArrowRight size={14} />
+                </span>
+              </button>
+            </div>
+
+            <p className="field-hint" style={{ textAlign: 'center', margin: 0 }}>
+              Your Google account automatically routes you to <strong>Admin Portal</strong>, <strong>Mentor Desk</strong>, or <strong>User Portal</strong> based on your assigned role.
             </p>
           </div>
         )}
@@ -178,15 +324,14 @@ export function AuthStep({
                 <Database size={16} style={{ color: 'var(--primary-600)' }} />
                 <span>Connect Supabase Backend (Auth + PostgreSQL)</span>
               </div>
-              <span className="badge badge-neutral">Required for Google Login</span>
             </div>
 
             <div className="field-group">
-              <label htmlFor="sb-url-input" className="field-label">
+              <label htmlFor="sb-url" className="field-label">
                 Supabase Project URL
               </label>
               <input
-                id="sb-url-input"
+                id="sb-url"
                 type="url"
                 className="text-input mono"
                 value={urlInput}
@@ -196,31 +341,34 @@ export function AuthStep({
             </div>
 
             <div className="field-group">
-              <label htmlFor="sb-key-input" className="field-label">
-                Supabase Anon Public Key
+              <label htmlFor="sb-key" className="field-label">
+                Supabase Anon / Publishable Key
               </label>
               <input
-                id="sb-key-input"
+                id="sb-key"
                 type="password"
                 className="text-input mono"
                 value={anonKeyInput}
                 onChange={(e) => setAnonKeyInput(e.target.value)}
-                placeholder="eyJhbGciOi..."
+                placeholder="eyJ..."
               />
             </div>
 
             <div className="field-group">
-              <label htmlFor="sb-admins-input" className="field-label">
+              <label htmlFor="sb-admins" className="field-label">
                 Admin Google Email(s) (comma-separated)
               </label>
               <input
-                id="sb-admins-input"
+                id="sb-admins"
                 type="text"
                 className="text-input mono"
                 value={adminEmailsInput}
                 onChange={(e) => setAdminEmailsInput(e.target.value)}
                 placeholder="sir@gmail.com"
               />
+              <span className="field-hint">
+                These Google accounts automatically get Admin Portal access.
+              </span>
             </div>
 
             <button type="submit" className="btn btn-primary">

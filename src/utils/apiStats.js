@@ -2,6 +2,12 @@
 import { useEffect, useState } from 'react';
 
 const STORAGE_KEY = 'rqg_api_stats_v1';
+export const DEFAULT_GEMINI_DAILY_LIMIT = 250;
+export const DEFAULT_GEMINI_RPM_LIMIT = 15;
+
+function getTodayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
 
 const defaultStats = {
   github: {
@@ -15,6 +21,11 @@ const defaultStats = {
   },
   gemini: {
     requestsThisSession: 0,
+    requestsToday: 0,
+    todayDate: getTodayKey(),
+    dailyLimit: DEFAULT_GEMINI_DAILY_LIMIT,
+    rpmLimit: DEFAULT_GEMINI_RPM_LIMIT,
+    recentTimestamps: [],
     requestsTotal: 0,
     successfulRequests: 0,
     rateLimitHits: 0,
@@ -24,11 +35,19 @@ const defaultStats = {
   },
 };
 
+function pruneOldTimestamps(timestamps, now = Date.now()) {
+  if (!Array.isArray(timestamps)) return [];
+  return timestamps.filter((ts) => typeof ts === 'number' && now - ts < 60_000);
+}
+
 function loadInitialStats() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(defaultStats);
     const parsed = JSON.parse(raw);
+    const today = getTodayKey();
+    const savedGemini = parsed.gemini || {};
+    const sameDay = savedGemini.todayDate === today;
     return {
       github: {
         ...defaultStats.github,
@@ -37,7 +56,10 @@ function loadInitialStats() {
       },
       gemini: {
         ...defaultStats.gemini,
-        ...(parsed.gemini || {}),
+        ...savedGemini,
+        todayDate: today,
+        requestsToday: sameDay ? Number(savedGemini.requestsToday) || 0 : 0,
+        recentTimestamps: pruneOldTimestamps(savedGemini.recentTimestamps),
         requestsThisSession: 0,
         tokensUsedSession: 0,
       },
@@ -65,6 +87,22 @@ function persistAndNotify() {
 
 export function getApiStatsSnapshot() {
   return currentStats;
+}
+
+export function getGeminiQuotaSummary(gemini = currentStats.gemini) {
+  const dailyLimit = Number(gemini?.dailyLimit) || DEFAULT_GEMINI_DAILY_LIMIT;
+  const rpmLimit = Number(gemini?.rpmLimit) || DEFAULT_GEMINI_RPM_LIMIT;
+  const today = getTodayKey();
+  const usedToday = gemini?.todayDate === today ? Number(gemini?.requestsToday) || 0 : 0;
+  const usedLastMinute = pruneOldTimestamps(gemini?.recentTimestamps).length;
+  return {
+    dailyLimit,
+    usedToday,
+    remainingToday: Math.max(0, dailyLimit - usedToday),
+    rpmLimit,
+    usedLastMinute,
+    remainingThisMinute: Math.max(0, rpmLimit - usedLastMinute),
+  };
 }
 
 export function updateGitHubRateLimitFromHeaders(headers, { authenticated = false } = {}) {
@@ -108,17 +146,25 @@ export function recordGitHubRawRequest() {
 }
 
 export function recordGeminiRequest({ modelId = '', success = true, rateLimited = false, tokens = 0 } = {}) {
+  const now = Date.now();
+  const today = getTodayKey();
+  const prevToday = currentStats.gemini.todayDate === today ? currentStats.gemini.requestsToday : 0;
+  const recent = [...pruneOldTimestamps(currentStats.gemini.recentTimestamps, now), now];
+
   currentStats = {
     ...currentStats,
     gemini: {
       ...currentStats.gemini,
       requestsThisSession: currentStats.gemini.requestsThisSession + 1,
+      requestsToday: prevToday + 1,
+      todayDate: today,
+      recentTimestamps: recent,
       requestsTotal: currentStats.gemini.requestsTotal + 1,
       successfulRequests: currentStats.gemini.successfulRequests + (success ? 1 : 0),
       rateLimitHits: currentStats.gemini.rateLimitHits + (rateLimited ? 1 : 0),
       tokensUsedSession: currentStats.gemini.tokensUsedSession + (Number(tokens) || 0),
       lastModel: modelId || currentStats.gemini.lastModel,
-      lastUpdatedAt: Date.now(),
+      lastUpdatedAt: now,
     },
   };
   persistAndNotify();

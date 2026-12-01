@@ -145,14 +145,41 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows Google Sign-In portal when user is not signed in', async () => {
+  it('shows Google Sign-In portal with large role buttons and hides Gemini Status when signed out', async () => {
     mockSupabaseState.session = null;
     mockSupabaseState.profile = null;
     render(<App />);
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Sign in with Google/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Enter as Student/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Open Mentor Desk/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Admin Control/i })).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /Gemini Status/i })).not.toBeInTheDocument();
+  });
+
+  it('shows Gemini Status tab in header when signed in with daily limit and remaining quota', async () => {
+    mockSupabaseState.session = {
+      user: { id: 'u1', email: 'student@gmail.com', user_metadata: { full_name: 'Student' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'u1',
+      email: 'student@gmail.com',
+      full_name: 'Student',
+      role: 'user',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      blocked: false,
+    };
+    render(<App />);
+
+    const statusBtn = await screen.findByRole('button', { name: /Gemini Status/i });
+    expect(statusBtn).toHaveTextContent('250/250 left');
+    fireEvent.click(statusBtn);
+    expect(screen.getByText(/Daily Limit \(est\.\):/i)).toBeInTheDocument();
+    expect(screen.getByText(/Remaining Left:/i)).toBeInTheDocument();
   });
 
   it('blocks deactivated or restricted user accounts immediately', async () => {

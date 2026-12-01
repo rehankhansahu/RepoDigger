@@ -1,6 +1,19 @@
-import { Activity, GraduationCap, KeyRound, LogOut, Moon, ShieldCheck, Sun, User } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Activity,
+  ChevronDown,
+  Cpu,
+  Github,
+  GraduationCap,
+  KeyRound,
+  LogOut,
+  Moon,
+  ShieldCheck,
+  Sun,
+  User,
+} from 'lucide-react';
 import { t } from '../utils/i18n.js';
-import { useApiStats } from '../utils/apiStats.js';
+import { getGeminiQuotaSummary, useApiStats } from '../utils/apiStats.js';
 
 function RepoDiggerLogo() {
   return (
@@ -42,8 +55,18 @@ export function Header({
   lockNavigation = false,
 }) {
   const apiStats = useApiStats();
+  const [showStatusMenu, setShowStatusMenu] = useState(false);
+
   const ghLimit = apiStats.github.limit || 60;
   const ghRemaining = apiStats.github.remaining;
+  const geminiQuota = getGeminiQuotaSummary(apiStats.gemini);
+  const geminiPctLeft = Math.round((geminiQuota.remainingToday / geminiQuota.dailyLimit) * 100);
+  const geminiBadgeTone =
+    apiStats.gemini.rateLimitHits > 0 || geminiQuota.remainingToday <= 20
+      ? 'var(--danger-text)'
+      : geminiQuota.remainingToday <= 60
+        ? 'var(--warning-text)'
+        : 'var(--success-text)';
 
   return (
     <header className="app-header">
@@ -64,18 +87,121 @@ export function Header({
           </div>
         </button>
 
-        <div className="header-actions">
-          <span
-            className="badge badge-neutral mono"
-            title="GitHub API Remaining / Limit & Gemini Session Requests"
-            style={{ padding: '6px 10px', fontSize: '0.75rem', whiteSpace: 'nowrap' }}
-          >
-            <Activity size={13} style={{ color: 'var(--primary-600)' }} />
-            <span>
-              GH {ghRemaining !== null ? `${ghRemaining}/${ghLimit}` : `${ghLimit}/hr`} · Gemini{' '}
-              {apiStats.gemini.requestsThisSession}
-            </span>
-          </span>
+        <div className="header-actions" style={{ position: 'relative' }}>
+          {user && (
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`icon-btn mono ${showStatusMenu ? 'active-status' : ''}`}
+                onClick={() => setShowStatusMenu((prev) => !prev)}
+                aria-expanded={showStatusMenu}
+                aria-label="Gemini Status"
+                title="Click for Gemini & GitHub API request limits"
+                style={{ fontSize: '0.76rem', whiteSpace: 'nowrap', gap: '6px' }}
+              >
+                <Activity size={13} style={{ color: geminiBadgeTone }} />
+                <span>
+                  Gemini {geminiQuota.remainingToday}/{geminiQuota.dailyLimit} left · GH{' '}
+                  {ghRemaining !== null ? `${ghRemaining}/${ghLimit}` : `${ghLimit}/hr`}
+                </span>
+                <ChevronDown size={13} />
+              </button>
+
+              {showStatusMenu && (
+                <div
+                  className="card"
+                  role="region"
+                  aria-label="Gemini API Status Details"
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 8px)',
+                    right: 0,
+                    width: '305px',
+                    padding: '14px',
+                    zIndex: 60,
+                    boxShadow: '0 14px 32px rgba(15, 23, 42, 0.22)',
+                  }}
+                >
+                  <div className="section-stack" style={{ gap: '12px' }}>
+                    <div className="row-between">
+                      <strong style={{ fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <Cpu size={15} style={{ color: 'var(--primary-600)' }} />
+                        <span>Gemini API Status</span>
+                      </strong>
+                      <span
+                        className={`badge ${
+                          apiStats.gemini.rateLimitHits > 0 ? 'badge-hard' : 'badge-easy'
+                        }`}
+                      >
+                        {apiStats.gemini.rateLimitHits > 0 ? 'Rate Limited' : 'Ready'}
+                      </span>
+                    </div>
+
+                    <div className="card-subtle" style={{ padding: '10px', display: 'grid', gap: '6px', fontSize: '0.8rem' }}>
+                      <div className="row-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>Daily Limit (est.):</span>
+                        <strong className="mono">{geminiQuota.dailyLimit} req/day</strong>
+                      </div>
+                      <div className="row-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>Used Today:</span>
+                        <strong className="mono">{geminiQuota.usedToday} req</strong>
+                      </div>
+                      <div className="row-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>Remaining Left:</span>
+                        <strong className="mono" style={{ color: geminiBadgeTone }}>
+                          {geminiQuota.remainingToday} req ({geminiPctLeft}%)
+                        </strong>
+                      </div>
+                      <div
+                        style={{
+                          height: '6px',
+                          borderRadius: '999px',
+                          background: 'var(--border-subtle)',
+                          overflow: 'hidden',
+                          marginTop: '2px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${geminiPctLeft}%`,
+                            height: '100%',
+                            background: geminiBadgeTone,
+                          }}
+                        />
+                      </div>
+                      <div className="row-between" style={{ marginTop: '4px' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>This Minute (RPM):</span>
+                        <strong className="mono">
+                          {geminiQuota.usedLastMinute} / {geminiQuota.rpmLimit}
+                        </strong>
+                      </div>
+                      <div className="row-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>Model:</span>
+                        <strong className="mono">{apiStats.gemini.lastModel || 'Auto Flash'}</strong>
+                      </div>
+                    </div>
+
+                    <div className="card-subtle" style={{ padding: '10px', display: 'grid', gap: '4px', fontSize: '0.8rem' }}>
+                      <div className="row-between">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 700 }}>
+                          <Github size={13} />
+                          GitHub Quota
+                        </span>
+                        <strong className="mono">
+                          {ghRemaining !== null ? `${ghRemaining} / ${ghLimit}` : `-- / ${ghLimit}`}
+                        </strong>
+                      </div>
+                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                        {apiStats.github.authenticated
+                          ? 'Authenticated (5,000 req/hr)'
+                          : 'Public quota (60 req/hr)'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {user && (isAdmin || isTeacher) && onSwitchPortal && !lockNavigation && (
             <>
