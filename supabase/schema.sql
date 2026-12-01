@@ -239,32 +239,43 @@ create policy "Authenticated active users read active shared quizzes"
   );
 
 drop policy if exists "Admins manage shared quizzes" on public.shared_quizzes;
-create policy "Admins and teachers manage shared quizzes"
+drop policy if exists "Admins and teachers manage shared quizzes" on public.shared_quizzes;
+create policy "Admins and owners manage shared quizzes"
   on public.shared_quizzes for all
   to authenticated
   using (
     private.is_admin()
-    or (private.is_teacher_or_admin() and created_by = (select auth.uid()))
+    or (
+      created_by = (select auth.uid())
+      and exists (
+        select 1 from public.profiles p
+        where p.id = (select auth.uid()) and p.is_active = true and p.is_restricted = false
+      )
+    )
   )
   with check (
     private.is_admin()
-    or (private.is_teacher_or_admin() and created_by = (select auth.uid()))
+    or (
+      created_by = (select auth.uid())
+      and exists (
+        select 1 from public.profiles p
+        where p.id = (select auth.uid()) and p.is_active = true and p.is_restricted = false
+      )
+    )
   );
 
 -- Quiz Attempts Policies
 drop policy if exists "Students read own attempts and admins read all" on public.quiz_attempts;
-create policy "Students read own attempts, teachers read own quiz attempts, admins read all"
+drop policy if exists "Students read own attempts, teachers read own quiz attempts, admins read all" on public.quiz_attempts;
+create policy "Students read own attempts, quiz creators read their quiz attempts, admins read all"
   on public.quiz_attempts for select
   to authenticated
   using (
     (select auth.uid()) = user_id
     or private.is_admin()
-    or (
-      private.is_teacher_or_admin()
-      and exists (
-        select 1 from public.shared_quizzes sq
-        where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
-      )
+    or exists (
+      select 1 from public.shared_quizzes sq
+      where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
     )
   );
 
@@ -288,17 +299,15 @@ create policy "Students update own active attempts or admin updates"
   );
 
 drop policy if exists "Admins delete attempts" on public.quiz_attempts;
-create policy "Admins and owning teachers delete attempts"
+drop policy if exists "Admins and owning teachers delete attempts" on public.quiz_attempts;
+create policy "Admins and quiz creators delete attempts"
   on public.quiz_attempts for delete
   to authenticated
   using (
     private.is_admin()
-    or (
-      private.is_teacher_or_admin()
-      and exists (
-        select 1 from public.shared_quizzes sq
-        where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
-      )
+    or exists (
+      select 1 from public.shared_quizzes sq
+      where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
     )
   );
 

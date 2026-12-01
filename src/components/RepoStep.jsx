@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { parseGitHubRepoUrl } from '../services/githubUrl.js';
 import { fetchUserPrivateRepos } from '../services/githubApi.js';
+import { MENTOR_DEMO_REPOS } from './MentorDesk.jsx';
 import { t } from '../utils/i18n.js';
 
 export function RepoStep({
@@ -196,6 +197,38 @@ export function RepoStep({
             )}
           </div>
         )}
+
+        {/* Demo Repositories Quick Select */}
+        <div className="field-group">
+          <label htmlFor="demo-repo-select" className="field-label">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              <FolderGit2 size={16} />
+              <span>Demo Repositories</span>
+            </span>
+          </label>
+          <select
+            id="demo-repo-select"
+            className="select-input mono"
+            value={
+              MENTOR_DEMO_REPOS.some((r) => r.url.toLowerCase() === repoUrl.trim().toLowerCase())
+                ? MENTOR_DEMO_REPOS.find((r) => r.url.toLowerCase() === repoUrl.trim().toLowerCase()).url
+                : ''
+            }
+            onChange={(e) => {
+              if (e.target.value) {
+                onChangeRepoUrl(e.target.value);
+                if (error) setError('');
+              }
+            }}
+          >
+            <option value="">-- Select a Saved Demo Repository --</option>
+            {MENTOR_DEMO_REPOS.map((repo) => (
+              <option key={repo.url} value={repo.url}>
+                {repo.label} — {repo.url}
+              </option>
+            ))}
+          </select>
+        </div>
 
         {/* Manual URL Input Field */}
         <div className="field-group">

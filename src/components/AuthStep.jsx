@@ -70,6 +70,7 @@ export function AuthStep({
 
     try {
       if (intent && typeof window !== 'undefined') {
+        window.localStorage.setItem('rd_user_portal_intent', intent);
         window.sessionStorage.setItem('rd_user_portal_intent', intent);
       }
       const url = await signInWithGoogle();

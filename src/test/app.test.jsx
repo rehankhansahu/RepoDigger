@@ -623,6 +623,33 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     });
   });
 
+  it('grants Mentor Desk directly to any user who signs in via Mentor Desk intent without Admin approval', async () => {
+    window.localStorage.setItem('rd_user_portal_intent', 'mentor');
+    mockSupabaseState.session = {
+      user: { id: 'any_mentor_1', email: 'newmentor@gmail.com', user_metadata: { full_name: 'New Mentor' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'any_mentor_1',
+      email: 'newmentor@gmail.com',
+      full_name: 'New Mentor',
+      role: 'user',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: false,
+      canMentor: false,
+      blocked: false,
+    };
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Desk' })).toBeInTheDocument();
+      expect(screen.getByLabelText(/Demo Repositories/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Admin Portal/i })).not.toBeInTheDocument();
+  });
+
   it('allows Admin ShareQuizPanel to generate different questions, assign specific email, and set specific time', async () => {
     const initialQuestions = [
       {

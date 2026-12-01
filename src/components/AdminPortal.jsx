@@ -27,7 +27,6 @@ import {
   restrictEmail,
   saveSupabaseConfig,
   setUserActiveStatus,
-  setUserRole,
   subscribeAdminUpdates,
   unrestrictEmail,
 } from '../services/supabaseClient.js';
@@ -120,14 +119,24 @@ export function AdminPortal({
     [attempts]
   );
 
+  const mentorCreatorIds = useMemo(
+    () => new Set(sharedQuizzes.map((q) => q.created_by).filter(Boolean)),
+    [sharedQuizzes]
+  );
+
+  const isMentorProfile = useCallback(
+    (p) => p.role !== 'admin' && (p.role === 'teacher' || mentorCreatorIds.has(p.id)),
+    [mentorCreatorIds]
+  );
+
   const studentCount = useMemo(
-    () => profiles.filter((p) => p.role !== 'teacher' && p.role !== 'admin').length,
-    [profiles]
+    () => profiles.filter((p) => p.role !== 'admin' && !isMentorProfile(p)).length,
+    [profiles, isMentorProfile]
   );
 
   const teacherCount = useMemo(
-    () => profiles.filter((p) => p.role === 'teacher').length,
-    [profiles]
+    () => profiles.filter((p) => isMentorProfile(p)).length,
+    [profiles, isMentorProfile]
   );
 
   const adminCount = useMemo(
@@ -138,7 +147,8 @@ export function AdminPortal({
   const filteredProfiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return profiles.filter((p) => {
-      const normalizedRole = p.role === 'admin' ? 'admin' : p.role === 'teacher' ? 'teacher' : 'user';
+      const normalizedRole =
+        p.role === 'admin' ? 'admin' : isMentorProfile(p) ? 'teacher' : 'user';
       if (roleFilter !== 'all' && normalizedRole !== roleFilter) return false;
       if (!q) return true;
       return (
@@ -146,7 +156,7 @@ export function AdminPortal({
         (p.full_name || '').toLowerCase().includes(q)
       );
     });
-  }, [profiles, searchQuery, roleFilter]);
+  }, [profiles, searchQuery, roleFilter, isMentorProfile]);
 
   const handleToggleUserActive = async (profile) => {
     if (profile.id === currentUser?.id) {
@@ -163,24 +173,6 @@ export function AdminPortal({
       await loadAdminData();
     } catch (err) {
       setError(err?.message || 'Could not update user status.');
-    }
-  };
-
-  const handleToggleTeacherRole = async (profile) => {
-    if (profile.id === currentUser?.id || profile.role === 'admin') {
-      return;
-    }
-    const nextRole = profile.role === 'teacher' ? 'user' : 'teacher';
-    try {
-      await setUserRole(profile.id, nextRole);
-      showToast(
-        nextRole === 'teacher'
-          ? `Granted Mentor Desk access to ${profile.email}`
-          : `Moved ${profile.email} back to Student`
-      );
-      await loadAdminData();
-    } catch (err) {
-      setError(err?.message || 'Could not update user role.');
     }
   };
 
@@ -434,22 +426,23 @@ export function AdminPortal({
                 const emailLower = (p.email || '').toLowerCase();
                 const isRestricted = p.is_restricted || restrictedMap.has(emailLower);
                 const isSelf = p.id === currentUser?.id;
+                const isMentor = isMentorProfile(p);
                 const roleLabel =
                   p.role === 'admin'
                     ? 'Admin'
-                    : p.role === 'teacher'
+                    : isMentor
                       ? 'Mentor / Teacher'
                       : 'User / Student';
                 const emailPrefix =
                   p.role === 'admin'
                     ? 'Admin Email'
-                    : p.role === 'teacher'
+                    : isMentor
                       ? 'Mentor Email'
                       : 'Student Email';
                 const roleBadgeClass =
                   p.role === 'admin'
                     ? 'badge-blue'
-                    : p.role === 'teacher'
+                    : isMentor
                       ? 'badge-easy'
                       : 'badge-neutral';
 
@@ -474,7 +467,7 @@ export function AdminPortal({
                             <span className={`badge ${roleBadgeClass}`}>
                               {p.role === 'admin' ? (
                                 <ShieldCheck size={12} />
-                              ) : p.role === 'teacher' ? (
+                              ) : isMentor ? (
                                 <GraduationCap size={12} />
                               ) : (
                                 <User size={12} />
@@ -493,17 +486,6 @@ export function AdminPortal({
 
                       {!isSelf && (
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                          {p.role !== 'admin' && (
-                            <button
-                              type="button"
-                              className={`btn btn-sm ${p.role === 'teacher' ? 'btn-secondary' : 'btn-primary'}`}
-                              onClick={() => handleToggleTeacherRole(p)}
-                              title="Grant or revoke Mentor Desk access for this user"
-                            >
-                              <GraduationCap size={14} />
-                              <span>{p.role === 'teacher' ? 'Revoke Teacher' : 'Make Teacher'}</span>
-                            </button>
-                          )}
                           <button
                             type="button"
                             className={`btn btn-sm ${p.is_active ? 'btn-secondary' : 'btn-primary'}`}

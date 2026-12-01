@@ -112,32 +112,16 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
           </div>
         </div>
 
-        <div className="stats-grid">
-          <div className="stat-tile">
-            <div className="stat-label">My Quiz URLs</div>
-            <div className="stat-value">{sharedQuizzes.length}</div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Student Attempts</div>
-            <div className="stat-value">{attempts.length}</div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Cheating Alerts</div>
-            <div
-              className="stat-value"
-              style={{ color: cheatingCount > 0 ? 'var(--danger-text)' : 'var(--success-text)' }}
-            >
-              {cheatingCount}
-            </div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Avg. Score</div>
-            <div className="stat-value">{avgScorePct}</div>
-          </div>
-        </div>
-
         {/* Saved Demo Repositories Selector */}
-        <div className="card-subtle" style={{ marginTop: '14px', display: 'grid', gap: '8px' }}>
+        <div
+          className="card-subtle"
+          style={{
+            marginBottom: '16px',
+            display: 'grid',
+            gap: '8px',
+            border: '1.5px solid var(--primary-300, var(--border-subtle))',
+          }}
+        >
           <label
             htmlFor="mentor-demo-repo-select"
             className="field-label"
@@ -167,6 +151,30 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
               <span>Start Demo Quiz</span>
               <ArrowRight size={15} />
             </button>
+          </div>
+        </div>
+
+        <div className="stats-grid">
+          <div className="stat-tile">
+            <div className="stat-label">My Quiz URLs</div>
+            <div className="stat-value">{sharedQuizzes.length}</div>
+          </div>
+          <div className="stat-tile">
+            <div className="stat-label">Student Attempts</div>
+            <div className="stat-value">{attempts.length}</div>
+          </div>
+          <div className="stat-tile">
+            <div className="stat-label">Cheating Alerts</div>
+            <div
+              className="stat-value"
+              style={{ color: cheatingCount > 0 ? 'var(--danger-text)' : 'var(--success-text)' }}
+            >
+              {cheatingCount}
+            </div>
+          </div>
+          <div className="stat-tile">
+            <div className="stat-label">Avg. Score</div>
+            <div className="stat-value">{avgScorePct}</div>
           </div>
         </div>
       </div>

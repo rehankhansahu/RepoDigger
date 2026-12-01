@@ -182,12 +182,20 @@ export function App() {
         setUserProfile(profile);
         const intent =
           typeof window !== 'undefined'
-            ? window.sessionStorage.getItem('rd_user_portal_intent') || ''
+            ? window.localStorage.getItem('rd_user_portal_intent') ||
+              window.sessionStorage.getItem('rd_user_portal_intent') ||
+              ''
             : '';
         if (intent && typeof window !== 'undefined') {
+          window.localStorage.removeItem('rd_user_portal_intent');
           window.sessionStorage.removeItem('rd_user_portal_intent');
         }
-        if ((intent === 'assigned' || intent === 'self') && !pendingQuizId) {
+        if (intent === 'mentor' && !pendingQuizId) {
+          if (typeof window !== 'undefined' && nextSession?.user?.id) {
+            window.localStorage.setItem(`rd_mentor_unlocked_${nextSession.user.id}`, '1');
+          }
+          setActivePortal('mentor');
+        } else if ((intent === 'assigned' || intent === 'self') && !pendingQuizId) {
           setActivePortal('user');
         } else if (profile?.isAdmin && !pendingQuizId) {
           setActivePortal('admin');
@@ -776,7 +784,11 @@ export function App() {
   const isGuestUser = guestMode && !session?.user;
   const canEnterApp = isAuthenticated || isGuestUser;
   const isAdmin = Boolean(userProfile?.isAdmin);
-  const isTeacher = Boolean(userProfile?.isTeacher);
+  const mentorUnlockedLocally =
+    typeof window !== 'undefined' &&
+    Boolean(session?.user?.id) &&
+    window.localStorage.getItem(`rd_mentor_unlocked_${session.user.id}`) === '1';
+  const isTeacher = Boolean(userProfile?.isTeacher || mentorUnlockedLocally);
   const canMentor = isAdmin || isTeacher;
   const showQuizSidebar =
     canEnterApp && activePortal === 'user' && currentStep === 'quiz' && !sharedQuizError;
