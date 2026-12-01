@@ -47,11 +47,13 @@ export function Header({
   onOpenSettings,
   onLogoClick,
   user = null,
+  isGuest = false,
   isAdmin = false,
   isTeacher = false,
   activePortal = 'user',
   onSwitchPortal,
   onSignOut,
+  onExitGuest,
   lockNavigation = false,
 }) {
   const apiStats = useApiStats();
@@ -88,7 +90,7 @@ export function Header({
         </button>
 
         <div className="header-actions" style={{ position: 'relative' }}>
-          {user && (
+          {(user || isGuest) && (
             <div style={{ position: 'relative' }}>
               <button
                 type="button"
@@ -234,14 +236,14 @@ export function Header({
             </>
           )}
 
-          {user && !isAdmin && !isTeacher && (
+          {(user || isGuest) && !isAdmin && !isTeacher && (
             <span className="badge badge-blue" style={{ padding: '6px 10px' }}>
               <User size={13} />
-              <span>User Portal</span>
+              <span>{isGuest && !user ? 'Self Practice' : 'User Portal'}</span>
             </span>
           )}
 
-          {user && !lockNavigation && (
+          {(user || isGuest) && !lockNavigation && (
             <button
               type="button"
               className="icon-btn"
@@ -275,6 +277,18 @@ export function Header({
             >
               <LogOut size={15} />
               <span>Sign Out</span>
+            </button>
+          )}
+
+          {!user && isGuest && onExitGuest && !lockNavigation && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onExitGuest}
+              title="Back to Sign-In / Portals"
+            >
+              <LogOut size={15} />
+              <span>Portals</span>
             </button>
           )}
         </div>

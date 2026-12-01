@@ -158,16 +158,19 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     });
     expect(screen.queryByRole('button', { name: /Gemini Status/i })).not.toBeInTheDocument();
 
-    // Clicking User Portal reveals the 2 student options: Assigned Test vs Self Practice Test
+    // Clicking User Portal reveals the 2 student options: Assigned Test vs Self Practice Test (No Sign-In)
     fireEvent.click(screen.getByRole('button', { name: /Enter as Student/i }));
     expect(
       screen.getByRole('button', { name: /Sign in & Take Assigned Test/i })
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /Sign in & Take Self Test/i })
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Back/i }));
-    expect(screen.getByRole('button', { name: /Open Mentor Desk/i })).toBeInTheDocument();
+    const selfBtn = screen.getByRole('button', { name: /Start Self Test/i });
+    expect(selfBtn).toBeInTheDocument();
+
+    // Clicking Start Self Test enters User Portal directly without Google Sign-In
+    fireEvent.click(selfBtn);
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Google Gemini API Key/i)).toBeInTheDocument();
+    });
   });
 
   it('shows Gemini Status tab in header when signed in with daily limit and remaining quota', async () => {

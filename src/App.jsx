@@ -80,6 +80,7 @@ export function App() {
   const [userProfile, setUserProfile] = useState(null);
   const [authError, setAuthError] = useState('');
   const [activePortal, setActivePortal] = useState('user');
+  const [guestMode, setGuestMode] = useState(false);
 
   // Shared Proctored Quiz URL state (?quiz=...)
   const [pendingQuizId, setPendingQuizId] = useState(() => getInitialQuizParam());
@@ -772,11 +773,13 @@ export function App() {
   })();
 
   const isAuthenticated = Boolean(session?.user && userProfile && !userProfile.blocked);
+  const isGuestUser = guestMode && !session?.user;
+  const canEnterApp = isAuthenticated || isGuestUser;
   const isAdmin = Boolean(userProfile?.isAdmin);
   const isTeacher = Boolean(userProfile?.isTeacher);
   const canMentor = isAdmin || isTeacher;
   const showQuizSidebar =
-    isAuthenticated && activePortal === 'user' && currentStep === 'quiz' && !sharedQuizError;
+    canEnterApp && activePortal === 'user' && currentStep === 'quiz' && !sharedQuizError;
 
   const lockNav = isRunning || proctoringEnabled;
 
@@ -798,6 +801,7 @@ export function App() {
           }
         }}
         user={isAuthenticated ? session.user : null}
+        isGuest={isGuestUser}
         isAdmin={isAdmin}
         isTeacher={isTeacher}
         activePortal={activePortal}
@@ -812,6 +816,14 @@ export function App() {
           }
         }}
         onSignOut={session?.user ? handleSignOut : null}
+        onExitGuest={
+          isGuestUser
+            ? () => {
+                setGuestMode(false);
+                setActivePortal('user');
+              }
+            : null
+        }
         lockNavigation={lockNav}
       />
 
@@ -824,13 +836,18 @@ export function App() {
                 <span>Verifying Google session...</span>
               </div>
             </section>
-          ) : !isAuthenticated ? (
+          ) : !canEnterApp ? (
             <AuthStep
               authError={authError}
               blockedProfile={userProfile?.blocked ? userProfile : null}
               isSharedQuizPending={Boolean(pendingQuizId)}
               onSignOut={handleSignOut}
               onConfigSaved={() => setConfigVersion((v) => v + 1)}
+              onStartSelfPractice={() => {
+                setGuestMode(true);
+                setActivePortal('user');
+                setCurrentStep(geminiKey ? 'repo' : 'settings');
+              }}
             />
           ) : activePortal === 'admin' && isAdmin ? (
             <AdminPortal
@@ -982,7 +999,7 @@ export function App() {
                     createdByEmail={activeSharedQuiz?.created_by_email || ''}
                     timeLimitMinutes={activeSharedQuiz?.time_limit_minutes || null}
                     isAdmin={canMentor}
-                    user={session.user}
+                    user={session?.user || null}
                     onGenerateDifferentQuestions={
                       projectMap ? handleGenerateDifferentQuestionsForShare : null
                     }
@@ -1020,7 +1037,7 @@ export function App() {
                   onGenerateNewQuiz={handleGenerateNewQuiz}
                   isProctored={isProctoredQuiz}
                   isAdmin={canMentor}
-                  user={session.user}
+                  user={session?.user || null}
                   onGenerateDifferentQuestions={
                     projectMap ? handleGenerateDifferentQuestionsForShare : null
                   }

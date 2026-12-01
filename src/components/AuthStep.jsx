@@ -28,6 +28,7 @@ export function AuthStep({
   isSharedQuizPending = false,
   onSignOut,
   onConfigSaved,
+  onStartSelfPractice,
 }) {
   const configured = isSupabaseConfigured();
   const initialCfg = getSupabaseConfig();
@@ -478,16 +479,16 @@ export function AuthStep({
                     }}
                   >
                     <Code2 size={18} style={{ color: 'var(--primary-600)' }} />
-                    <span>Self Practice Test</span>
+                    <span>Self Practice Test (No Sign-In)</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Sign in with Google and paste any GitHub repo URL to generate your own custom MCQs.
+                    Open User Portal directly — enter your Gemini API key, paste any GitHub repo URL, and take your own quiz.
                   </p>
                 </div>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => handleGoogleSignIn('self')}
+                  onClick={() => onStartSelfPractice?.()}
                   disabled={isSigningIn}
                   style={{
                     alignSelf: 'flex-start',
@@ -497,8 +498,8 @@ export function AuthStep({
                     fontWeight: 700,
                   }}
                 >
-                  <Sparkles size={14} />
-                  <span>Sign in &amp; Take Self Test</span>
+                  <Code2 size={14} />
+                  <span>Start Self Test</span>
                   <ArrowRight size={14} />
                 </button>
               </div>
