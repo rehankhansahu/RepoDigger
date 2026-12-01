@@ -115,16 +115,22 @@ export async function signInWithGoogle() {
   if (!supabase) {
     throw new Error('Supabase is not configured yet. Please enter Supabase URL and Anon Key.');
   }
-  const { error } = await supabase.auth.signInWithOAuth({
+  const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo: buildRedirectUrl(),
+      skipBrowserRedirect: true,
       queryParams: {
         prompt: 'select_account',
       },
     },
   });
   if (error) throw error;
+  if (!data?.url) {
+    throw new Error('Could not generate Google Sign-In URL. Check Supabase Auth settings.');
+  }
+  window.location.assign(data.url);
+  return data.url;
 }
 
 export async function signOutUser() {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -39,17 +39,42 @@ export function AuthStep({
   const [setupMsg, setSetupMsg] = useState('');
   const [localError, setLocalError] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [fallbackAuthUrl, setFallbackAuthUrl] = useState('');
   const [showUserPortalOptions, setShowUserPortalOptions] = useState(false);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    const resetSignIn = () => {
+      setIsSigningIn(false);
+    };
+    window.addEventListener('pageshow', resetSignIn);
+    return () => {
+      window.removeEventListener('pageshow', resetSignIn);
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleGoogleSignIn = async (intent = '') => {
     setLocalError('');
+    setFallbackAuthUrl('');
     setIsSigningIn(true);
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+    }
+    redirectTimerRef.current = setTimeout(() => {
+      setIsSigningIn(false);
+    }, 5000);
+
     try {
       if (intent && typeof window !== 'undefined') {
         window.sessionStorage.setItem('rd_user_portal_intent', intent);
       }
-      await signInWithGoogle();
+      const url = await signInWithGoogle();
+      if (url) setFallbackAuthUrl(url);
     } catch (err) {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
       setLocalError(err?.message || 'Google Sign-In failed. Check your Supabase Auth configuration.');
       setIsSigningIn(false);
     }
@@ -156,6 +181,19 @@ export function AuthStep({
           </div>
         )}
 
+        {fallbackAuthUrl && !isSigningIn && (
+          <div className="alert alert-info" role="status">
+            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>
+              Google redirect took too long?{' '}
+              <a href={fallbackAuthUrl} style={{ fontWeight: 700, textDecoration: 'underline' }}>
+                Click here to continue to Google Sign-In
+              </a>
+              .
+            </span>
+          </div>
+        )}
+
         {setupMsg && (
           <div className="alert alert-success" role="status">
             <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -186,29 +224,24 @@ export function AuthStep({
               {!isSigningIn && <ArrowRight size={20} />}
             </button>
 
-            {/* 3 Large Role Entry Buttons */}
+            {/* 3 Large Role Entry Cards with Crisp Action Buttons */}
             <div
               style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: '12px',
+                gap: '14px',
               }}
             >
-              <button
-                type="button"
+              <div
                 className="card-subtle"
-                onClick={() => setShowUserPortalOptions(true)}
-                disabled={isSigningIn}
                 style={{
                   textAlign: 'left',
                   padding: '18px',
-                  cursor: isSigningIn ? 'wait' : 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  gap: '12px',
+                  gap: '14px',
                   border: '1.5px solid var(--border-subtle)',
-                  transition: 'transform 0.15s ease, border-color 0.15s ease',
                 }}
               >
                 <div>
@@ -219,7 +252,7 @@ export function AuthStep({
                       gap: '8px',
                       color: 'var(--primary-600)',
                       fontWeight: 700,
-                      fontSize: '1rem',
+                      fontSize: '1.02rem',
                       marginBottom: '6px',
                     }}
                   >
@@ -230,26 +263,28 @@ export function AuthStep({
                     Attempt a test assigned by your teacher or generate your own practice quiz from any GitHub repo.
                   </p>
                 </div>
-                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--primary-600)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  Enter as Student <ArrowRight size={14} />
-                </span>
-              </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setShowUserPortalOptions(true)}
+                  disabled={isSigningIn}
+                  style={{ alignSelf: 'flex-start', borderRadius: '9px' }}
+                >
+                  <span>Enter as Student</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
 
-              <button
-                type="button"
+              <div
                 className="card-subtle"
-                onClick={() => handleGoogleSignIn('mentor')}
-                disabled={isSigningIn}
                 style={{
                   textAlign: 'left',
                   padding: '18px',
-                  cursor: isSigningIn ? 'wait' : 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  gap: '12px',
+                  gap: '14px',
                   border: '1.5px solid var(--border-subtle)',
-                  transition: 'transform 0.15s ease, border-color 0.15s ease',
                 }}
               >
                 <div>
@@ -260,7 +295,7 @@ export function AuthStep({
                       gap: '8px',
                       color: 'var(--success-text)',
                       fontWeight: 700,
-                      fontSize: '1rem',
+                      fontSize: '1.02rem',
                       marginBottom: '6px',
                     }}
                   >
@@ -271,26 +306,35 @@ export function AuthStep({
                     For Teachers: Publish timed &amp; proctored quiz links, assign emails, and export .txt reports.
                   </p>
                 </div>
-                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--success-text)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  Open Mentor Desk <ArrowRight size={14} />
-                </span>
-              </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => handleGoogleSignIn('mentor')}
+                  disabled={isSigningIn}
+                  style={{
+                    alignSelf: 'flex-start',
+                    borderRadius: '9px',
+                    background: 'var(--success-bg)',
+                    color: 'var(--success-text)',
+                    border: '1px solid var(--success-border, rgba(16, 185, 129, 0.35))',
+                    fontWeight: 700,
+                  }}
+                >
+                  <span>Open Mentor Desk</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
 
-              <button
-                type="button"
+              <div
                 className="card-subtle"
-                onClick={() => handleGoogleSignIn('admin')}
-                disabled={isSigningIn}
                 style={{
                   textAlign: 'left',
                   padding: '18px',
-                  cursor: isSigningIn ? 'wait' : 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  gap: '12px',
+                  gap: '14px',
                   border: '1.5px solid var(--border-subtle)',
-                  transition: 'transform 0.15s ease, border-color 0.15s ease',
                 }}
               >
                 <div>
@@ -301,7 +345,7 @@ export function AuthStep({
                       gap: '8px',
                       color: 'var(--text-primary)',
                       fontWeight: 700,
-                      fontSize: '1rem',
+                      fontSize: '1.02rem',
                       marginBottom: '6px',
                     }}
                   >
@@ -312,10 +356,17 @@ export function AuthStep({
                     Manage Google accounts, assign Teacher roles, restrict emails, and audit cheating logs.
                   </p>
                 </div>
-                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  Admin Control <ArrowRight size={14} />
-                </span>
-              </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleGoogleSignIn('admin')}
+                  disabled={isSigningIn}
+                  style={{ alignSelf: 'flex-start', borderRadius: '9px', fontWeight: 700 }}
+                >
+                  <span>Admin Control</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
             </div>
 
             <p className="field-hint" style={{ textAlign: 'center', margin: 0 }}>
