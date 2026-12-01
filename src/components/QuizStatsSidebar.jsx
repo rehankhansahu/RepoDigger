@@ -194,11 +194,6 @@ export function QuizStatsSidebar({
             {isProctored ? 'Strict 1-Strike' : 'Standard'}
           </span>
         </div>
-        <p className="field-hint" style={{ fontSize: '0.8rem', lineHeight: 1.45 }}>
-          {isProctored
-            ? 'Proctored exam active. Switching tabs, minimizing, losing window focus, or copying immediately ends this quiz and reports to Admin.'
-            : 'Self-practice quiz mode. Admin-shared quiz links automatically enforce 1-strike tab-switch termination.'}
-        </p>
       </div>
 
       {/* API Requests Limit Card */}

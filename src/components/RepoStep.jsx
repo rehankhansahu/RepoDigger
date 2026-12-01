@@ -95,11 +95,6 @@ export function RepoStep({
     <form className="card" onSubmit={handleSubmit} noValidate>
       <div className="card-header">
         <h2 className="card-title">{t(language, 'repo.title')}</h2>
-        <p className="card-subtitle">
-          {githubToken
-            ? 'Select one of your private repositories or enter any public repository URL.'
-            : t(language, 'repo.subtitle')}
-        </p>
       </div>
 
       <div className="section-stack">
@@ -223,38 +218,6 @@ export function RepoStep({
             autoFocus={!githubToken}
           />
         </div>
-
-        {/* If GitHub Token is missing, show helpful note */}
-        {!githubToken && (
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '10px 14px',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--bg-subtle)',
-            border: '1px solid var(--border-default)',
-            fontSize: '0.85rem',
-            gap: '12px',
-            flexWrap: 'wrap'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-secondary)' }}>
-              <Lock size={15} style={{ color: 'var(--text-muted)' }} />
-              <span>Want to select from your <strong>Private Repositories</strong>?</span>
-            </div>
-            {onGoSettings && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onGoSettings}
-                style={{ padding: '4px 10px', height: '28px' }}
-              >
-                <KeyRound size={13} />
-                <span>Add GitHub Token</span>
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       <div className="actions-bar">

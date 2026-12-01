@@ -135,7 +135,6 @@ export function SettingsStep({
     <section className="card">
       <div className="card-header">
         <h2 className="card-title">{t(language, 'settings.title')}</h2>
-        <p className="card-subtitle">Enter your Google Gemini API key to generate quizzes from any GitHub repository.</p>
       </div>
 
       <div className="section-stack">
@@ -210,8 +209,7 @@ export function SettingsStep({
               )}
             </div>
 
-            <div className="row-between">
-              <p className="field-hint">{t(language, 'settings.geminiHelp')}</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -301,10 +299,6 @@ export function SettingsStep({
                 </button>
               )}
             </div>
-
-            <p className="field-hint">
-              Required only if you want to quiz private repositories and auto-list them. Keys stay in your browser localStorage.
-            </p>
           </div>
         </div>
       </div>

@@ -244,9 +244,6 @@ export function AdminPortal({
               <span className="badge badge-neutral mono">{currentUser?.email}</span>
             </div>
             <h2 className="card-title">Admin Control Center</h2>
-            <p className="card-subtitle">
-              Manage registered users, assign Mentor Desk (teacher) access, restrict emails, audit platform activity, and monitor API limits.
-            </p>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

@@ -68,7 +68,6 @@ export function ModeStep({
     <section className="card">
       <div className="card-header">
         <h2 className="card-title">{t(language, 'mode.title')}</h2>
-        <p className="card-subtitle">{t(language, 'mode.subtitle')}</p>
       </div>
 
       <div className="section-stack">
@@ -144,7 +143,6 @@ export function ModeStep({
                     value={customCounts.Easy}
                     onChange={(e) => handleCountChange('Easy', e.target.value)}
                   />
-                  <span className="field-hint">{t(language, 'mode.easyHint')}</span>
                 </div>
 
                 <div className="diff-input-card">
@@ -160,7 +158,6 @@ export function ModeStep({
                     value={customCounts.Medium}
                     onChange={(e) => handleCountChange('Medium', e.target.value)}
                   />
-                  <span className="field-hint">{t(language, 'mode.mediumHint')}</span>
                 </div>
 
                 <div className="diff-input-card">
@@ -176,7 +173,6 @@ export function ModeStep({
                     value={customCounts.Hard}
                     onChange={(e) => handleCountChange('Hard', e.target.value)}
                   />
-                  <span className="field-hint">{t(language, 'mode.hardHint')}</span>
                 </div>
               </div>
             </div>

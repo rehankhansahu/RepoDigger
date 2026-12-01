@@ -11,7 +11,6 @@ export function LanguageStep({
     <section className="card">
       <div className="card-header">
         <h2 className="card-title">{t('en', 'language.title')}</h2>
-        <p className="card-subtitle">{t('en', 'language.subtitle')}</p>
       </div>
 
       <div className="section-stack">
@@ -27,8 +26,6 @@ export function LanguageStep({
                 <span className="choice-card-title">{t('en', 'language.enTitle')}</span>
               </span>
             </div>
-            <p className="choice-card-desc">{t('en', 'language.enDesc')}</p>
-            <div className="sample-quote">{t('en', 'language.enSample')}</div>
           </button>
 
           <button
@@ -42,8 +39,6 @@ export function LanguageStep({
                 <span className="choice-card-title">{t('en', 'language.hinglishTitle')}</span>
               </span>
             </div>
-            <p className="choice-card-desc">{t('en', 'language.hinglishDesc')}</p>
-            <div className="sample-quote">{t('en', 'language.hinglishSample')}</div>
           </button>
         </div>
       </div>

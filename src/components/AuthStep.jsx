@@ -161,14 +161,14 @@ export function AuthStep({
               </button>
             </div>
           )}
-          <h2 className="card-title" style={{ fontSize: '1.75rem', marginBottom: '6px' }}>
-            {isSharedQuizPending ? 'Sign In Required for Proctored Quiz' : 'Welcome to RepoDigger'}
+          <h2 className="card-title" style={{ fontSize: '1.65rem', marginBottom: 0 }}>
+            {isSharedQuizPending ? 'Sign In Required for Quiz' : 'Welcome to RepoDigger'}
           </h2>
-          <p className="card-subtitle" style={{ fontSize: '1rem', lineHeight: 1.55 }}>
-            {isSharedQuizPending
-              ? 'Sign in with your Google account to verify your identity, check your assigned timer, and start the quiz.'
-              : 'Dig into any GitHub repository with AI-generated, code-grounded MCQs, timed assessments, and live anti-cheat monitoring.'}
-          </p>
+          {isSharedQuizPending && (
+            <p className="card-subtitle" style={{ fontSize: '0.94rem', marginTop: '4px' }}>
+              Sign in with Google to start your assigned quiz.
+            </p>
+          )}
         </div>
 
         {(localError || authError) && (
@@ -256,8 +256,8 @@ export function AuthStep({
                     <User size={18} />
                     <span>User Portal</span>
                   </div>
-                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Attempt a test assigned by your teacher or generate your own practice quiz from any GitHub repo.
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Assigned tests or self practice.
                   </p>
                 </div>
                 <button
@@ -299,8 +299,8 @@ export function AuthStep({
                     <GraduationCap size={18} />
                     <span>Mentor Desk</span>
                   </div>
-                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    For Teachers: Publish timed &amp; proctored quiz links, assign emails, and export .txt reports.
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Publish quizzes &amp; review attempts.
                   </p>
                 </div>
                 <button
@@ -345,8 +345,8 @@ export function AuthStep({
                     <ShieldCheck size={18} />
                     <span>Admin Portal</span>
                   </div>
-                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Manage Google accounts, assign Teacher roles, restrict emails, and audit cheating logs.
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Manage users, roles &amp; logs.
                   </p>
                 </div>
                 <button
@@ -361,24 +361,15 @@ export function AuthStep({
                 </button>
               </div>
             </div>
-
-            <p className="field-hint" style={{ textAlign: 'center', margin: 0 }}>
-              Your Google account automatically routes you to <strong>Admin Portal</strong>, <strong>Mentor Desk</strong>, or <strong>User Portal</strong> based on your assigned role.
-            </p>
           </div>
         )}
 
         {configured && showUserPortalOptions && (
           <div className="section-stack" style={{ gap: '16px' }}>
             <div className="row-between">
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '1.05rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                  <User size={18} style={{ color: 'var(--primary-600)' }} />
-                  <span>Choose User Portal Mode</span>
-                </div>
-                <p className="field-hint" style={{ margin: '4px 0 0' }}>
-                  Select whether you want to attempt a teacher-assigned test or create your own practice quiz.
-                </p>
+              <div style={{ fontWeight: 700, fontSize: '1.05rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <User size={18} style={{ color: 'var(--primary-600)' }} />
+                <span>Choose User Portal Mode</span>
               </div>
               <button
                 type="button"
@@ -425,10 +416,10 @@ export function AuthStep({
                     }}
                   >
                     <ClipboardCheck size={18} />
-                    <span>Assigned Test (Sir / Teacher)</span>
+                    <span>Assigned Test</span>
                   </div>
-                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Sign in with Google to open timed &amp; proctored quizzes assigned to your email.
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Quizzes assigned by your teacher.
                   </p>
                 </div>
                 <button
@@ -475,10 +466,10 @@ export function AuthStep({
                     }}
                   >
                     <Code2 size={18} />
-                    <span>Self Practice Test (No Sign-In)</span>
+                    <span>Self Practice Test</span>
                   </div>
-                  <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Open User Portal directly — enter your Gemini API key, paste any GitHub repo URL, and take your own quiz.
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Generate your own quiz from any GitHub repo.
                   </p>
                 </div>
                 <button

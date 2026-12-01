@@ -80,9 +80,6 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
               <span className="badge badge-neutral mono">{currentUser?.email}</span>
             </div>
             <h2 className="card-title">Mentor Desk</h2>
-            <p className="card-subtitle">
-              Create repository quizzes, assign student emails &amp; time limits, and review student answers or anti-cheat alerts.
-            </p>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
