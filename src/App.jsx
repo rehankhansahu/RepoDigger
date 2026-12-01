@@ -179,7 +179,16 @@ export function App() {
         const profile = await fetchAndSyncUserProfile(nextSession.user);
         if (cancelled) return;
         setUserProfile(profile);
-        if (profile?.isAdmin && !pendingQuizId) {
+        const intent =
+          typeof window !== 'undefined'
+            ? window.sessionStorage.getItem('rd_user_portal_intent') || ''
+            : '';
+        if (intent && typeof window !== 'undefined') {
+          window.sessionStorage.removeItem('rd_user_portal_intent');
+        }
+        if ((intent === 'assigned' || intent === 'self') && !pendingQuizId) {
+          setActivePortal('user');
+        } else if (profile?.isAdmin && !pendingQuizId) {
           setActivePortal('admin');
         } else if (profile?.isTeacher && !pendingQuizId) {
           setActivePortal('mentor');

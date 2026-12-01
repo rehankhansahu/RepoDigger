@@ -157,6 +157,17 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.getByRole('button', { name: /Admin Control/i })).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Gemini Status/i })).not.toBeInTheDocument();
+
+    // Clicking User Portal reveals the 2 student options: Assigned Test vs Self Practice Test
+    fireEvent.click(screen.getByRole('button', { name: /Enter as Student/i }));
+    expect(
+      screen.getByRole('button', { name: /Sign in with Google & Take Assigned Test/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Sign in with Google & Take Self Practice Test/i })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back/i }));
+    expect(screen.getByRole('button', { name: /Open Mentor Desk/i })).toBeInTheDocument();
   });
 
   it('shows Gemini Status tab in header when signed in with daily limit and remaining quota', async () => {

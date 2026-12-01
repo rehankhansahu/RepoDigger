@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ClipboardCheck,
+  Code2,
   Database,
   GraduationCap,
   Loader2,
@@ -36,11 +39,15 @@ export function AuthStep({
   const [setupMsg, setSetupMsg] = useState('');
   const [localError, setLocalError] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [showUserPortalOptions, setShowUserPortalOptions] = useState(false);
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (intent = '') => {
     setLocalError('');
     setIsSigningIn(true);
     try {
+      if (intent && typeof window !== 'undefined') {
+        window.sessionStorage.setItem('rd_user_portal_intent', intent);
+      }
       await signInWithGoogle();
     } catch (err) {
       setLocalError(err?.message || 'Google Sign-In failed. Check your Supabase Auth configuration.');
@@ -156,7 +163,7 @@ export function AuthStep({
           </div>
         )}
 
-        {configured && (
+        {configured && !showUserPortalOptions && (
           <div className="section-stack" style={{ gap: '16px' }}>
             {/* Large Primary Google Sign-In CTA */}
             <button
@@ -171,7 +178,7 @@ export function AuthStep({
                 borderRadius: '14px',
                 boxShadow: '0 8px 24px rgba(37, 99, 235, 0.28)',
               }}
-              onClick={handleGoogleSignIn}
+              onClick={() => handleGoogleSignIn()}
               disabled={isSigningIn}
             >
               {isSigningIn ? <Loader2 size={22} className="spin" /> : <Sparkles size={22} />}
@@ -190,7 +197,7 @@ export function AuthStep({
               <button
                 type="button"
                 className="card-subtle"
-                onClick={handleGoogleSignIn}
+                onClick={() => setShowUserPortalOptions(true)}
                 disabled={isSigningIn}
                 style={{
                   textAlign: 'left',
@@ -220,7 +227,7 @@ export function AuthStep({
                     <span>User Portal</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Generate MCQs from any GitHub repo or attempt quizzes assigned by your mentor.
+                    Attempt a test assigned by your teacher or generate your own practice quiz from any GitHub repo.
                   </p>
                 </div>
                 <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--primary-600)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -231,7 +238,7 @@ export function AuthStep({
               <button
                 type="button"
                 className="card-subtle"
-                onClick={handleGoogleSignIn}
+                onClick={() => handleGoogleSignIn('mentor')}
                 disabled={isSigningIn}
                 style={{
                   textAlign: 'left',
@@ -272,7 +279,7 @@ export function AuthStep({
               <button
                 type="button"
                 className="card-subtle"
-                onClick={handleGoogleSignIn}
+                onClick={() => handleGoogleSignIn('admin')}
                 disabled={isSigningIn}
                 style={{
                   textAlign: 'left',
@@ -314,6 +321,93 @@ export function AuthStep({
             <p className="field-hint" style={{ textAlign: 'center', margin: 0 }}>
               Your Google account automatically routes you to <strong>Admin Portal</strong>, <strong>Mentor Desk</strong>, or <strong>User Portal</strong> based on your assigned role.
             </p>
+          </div>
+        )}
+
+        {configured && showUserPortalOptions && (
+          <div className="section-stack" style={{ gap: '16px' }}>
+            <div className="row-between">
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '1.08rem', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <User size={18} style={{ color: 'var(--primary-600)' }} />
+                  <span>Choose User Portal Mode</span>
+                </div>
+                <p className="field-hint" style={{ margin: '4px 0 0' }}>
+                  Sign in with Google to either attempt a test assigned by your teacher or generate your own practice quiz.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowUserPortalOptions(false)}
+                disabled={isSigningIn}
+              >
+                <ArrowLeft size={15} />
+                <span>Back</span>
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gap: '14px',
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleGoogleSignIn('assigned')}
+                disabled={isSigningIn}
+                style={{
+                  minHeight: '116px',
+                  padding: '20px',
+                  borderRadius: '14px',
+                  textAlign: 'left',
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  boxShadow: '0 8px 24px rgba(37, 99, 235, 0.24)',
+                }}
+              >
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '1.05rem', fontWeight: 700 }}>
+                  {isSigningIn ? <Loader2 size={20} className="spin" /> : <ClipboardCheck size={20} />}
+                  <span>Sign in with Google &amp; Take Assigned Test</span>
+                </div>
+                <span style={{ fontSize: '0.86rem', fontWeight: 400, opacity: 0.92, lineHeight: 1.4 }}>
+                  Open quizzes assigned to your email by your teacher / sir with timer &amp; proctoring.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="card-subtle"
+                onClick={() => handleGoogleSignIn('self')}
+                disabled={isSigningIn}
+                style={{
+                  minHeight: '116px',
+                  padding: '20px',
+                  borderRadius: '14px',
+                  textAlign: 'left',
+                  cursor: isSigningIn ? 'wait' : 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  border: '1.5px solid var(--primary-300, var(--border-subtle))',
+                }}
+              >
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  <Code2 size={20} style={{ color: 'var(--primary-600)' }} />
+                  <span>Sign in with Google &amp; Take Self Practice Test</span>
+                </div>
+                <span style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  Paste any GitHub repository URL and generate your own custom MCQs to practice.
+                </span>
+              </button>
+            </div>
           </div>
         )}
 
