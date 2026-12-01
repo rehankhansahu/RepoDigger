@@ -188,6 +188,16 @@ export function SettingsStep({
                 </button>
               </div>
 
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleTestGeminiKey}
+                disabled={isTesting}
+              >
+                {isTesting ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+                <span>{isTesting ? t(language, 'settings.verifying') : t(language, 'settings.verifyKey')}</span>
+              </button>
+
               {hasSavedGemini && (
                 <>
                   <button
@@ -207,18 +217,6 @@ export function SettingsStep({
                   </button>
                 </>
               )}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={handleTestGeminiKey}
-                disabled={isTesting}
-              >
-                {isTesting ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-                <span>{isTesting ? t(language, 'settings.verifying') : t(language, 'settings.verifyKey')}</span>
-              </button>
             </div>
           </div>
 

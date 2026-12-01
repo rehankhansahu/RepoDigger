@@ -146,23 +146,15 @@ export function AuthStep({
   }
 
   return (
-    <div
+    <section
+      className="card"
       style={{
-        minHeight: 'calc(100vh - 136px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
         width: '100%',
+        maxWidth: '880px',
+        margin: '0 auto',
+        padding: '28px 30px',
       }}
     >
-      <section
-        className="card"
-        style={{
-          width: '100%',
-          maxWidth: '880px',
-          padding: '28px 30px',
-        }}
-      >
         <div className="section-stack" style={{ gap: '20px' }}>
           <div className="card-header" style={{ marginBottom: 0, textAlign: 'center' }}>
             {configured && !initialCfg.fromEnv && (
@@ -567,6 +559,5 @@ export function AuthStep({
         )}
       </div>
     </section>
-    </div>
   );
 }
