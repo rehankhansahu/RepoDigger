@@ -267,6 +267,40 @@ pre,
 .btn-secondary:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--primary-500);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.1);
+}
+
+.btn-mentor {
+  background: #059669;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.24);
+}
+
+.btn-mentor:hover:not(:disabled) {
+  background: #047857;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(5, 150, 105, 0.32);
+}
+
+.btn-admin {
+  background: #1e293b;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+}
+
+.btn-admin:hover:not(:disabled) {
+  background: #0f172a;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.3);
+}
+
+html[data-theme='dark'] .btn-admin {
+  background: #334155;
+}
+
+html[data-theme='dark'] .btn-admin:hover:not(:disabled) {
+  background: #475569;
 }
 
 .btn-ghost {

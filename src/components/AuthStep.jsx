@@ -308,16 +308,12 @@ export function AuthStep({
                 </div>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn btn-mentor btn-sm"
                   onClick={() => handleGoogleSignIn('mentor')}
                   disabled={isSigningIn}
                   style={{
                     alignSelf: 'flex-start',
                     borderRadius: '9px',
-                    background: 'var(--success-bg)',
-                    color: 'var(--success-text)',
-                    border: '1px solid var(--success-border, rgba(16, 185, 129, 0.35))',
-                    fontWeight: 700,
                   }}
                 >
                   <span>Open Mentor Desk</span>
@@ -358,10 +354,10 @@ export function AuthStep({
                 </div>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-admin btn-sm"
                   onClick={() => handleGoogleSignIn('admin')}
                   disabled={isSigningIn}
-                  style={{ alignSelf: 'flex-start', borderRadius: '9px', fontWeight: 700 }}
+                  style={{ alignSelf: 'flex-start', borderRadius: '9px' }}
                 >
                   <span>Admin Control</span>
                   <ArrowRight size={14} />
