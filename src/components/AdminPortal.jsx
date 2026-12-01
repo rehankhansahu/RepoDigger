@@ -13,6 +13,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  User,
   UserCheck,
   UserX,
   Users,
@@ -57,6 +58,7 @@ export function AdminPortal({
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all'); // 'all' | 'user' | 'teacher' | 'admin'
 
   // Restrict email form
   const [newRestrictEmail, setNewRestrictEmail] = useState('');
@@ -118,20 +120,33 @@ export function AdminPortal({
     [attempts]
   );
 
+  const studentCount = useMemo(
+    () => profiles.filter((p) => p.role !== 'teacher' && p.role !== 'admin').length,
+    [profiles]
+  );
+
   const teacherCount = useMemo(
     () => profiles.filter((p) => p.role === 'teacher').length,
     [profiles]
   );
 
+  const adminCount = useMemo(
+    () => profiles.filter((p) => p.role === 'admin').length,
+    [profiles]
+  );
+
   const filteredProfiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return profiles;
-    return profiles.filter(
-      (p) =>
+    return profiles.filter((p) => {
+      const normalizedRole = p.role === 'admin' ? 'admin' : p.role === 'teacher' ? 'teacher' : 'user';
+      if (roleFilter !== 'all' && normalizedRole !== roleFilter) return false;
+      if (!q) return true;
+      return (
         (p.email || '').toLowerCase().includes(q) ||
         (p.full_name || '').toLowerCase().includes(q)
-    );
-  }, [profiles, searchQuery]);
+      );
+    });
+  }, [profiles, searchQuery, roleFilter]);
 
   const handleToggleUserActive = async (profile) => {
     if (profile.id === currentUser?.id) {
@@ -251,17 +266,17 @@ export function AdminPortal({
         {/* Summary Metrics Grid */}
         <div className="stats-grid">
           <div className="stat-tile">
-            <div className="stat-label">Registered Users</div>
+            <div className="stat-label">Total Accounts</div>
             <div className="stat-value">{profiles.length}</div>
           </div>
           <div className="stat-tile">
-            <div className="stat-label">Teachers (Mentors)</div>
-            <div className="stat-value">{teacherCount}</div>
+            <div className="stat-label">Users / Students</div>
+            <div className="stat-value">{studentCount}</div>
           </div>
           <div className="stat-tile">
-            <div className="stat-label">Deactivated / Restricted</div>
-            <div className="stat-value" style={{ color: 'var(--warning-text)' }}>
-              {profiles.filter((p) => !p.is_active || p.is_restricted).length}
+            <div className="stat-label">Mentors / Teachers</div>
+            <div className="stat-value" style={{ color: 'var(--success-text)' }}>
+              {teacherCount}
             </div>
           </div>
           <div className="stat-tile">
@@ -375,13 +390,47 @@ export function AdminPortal({
             </div>
           </div>
 
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${roleFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setRoleFilter('all')}
+            >
+              All ({profiles.length})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${roleFilter === 'user' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setRoleFilter('user')}
+            >
+              <User size={13} />
+              <span>Users / Students ({studentCount})</span>
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${roleFilter === 'teacher' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setRoleFilter('teacher')}
+            >
+              <GraduationCap size={13} />
+              <span>Mentors / Teachers ({teacherCount})</span>
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${roleFilter === 'admin' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setRoleFilter('admin')}
+            >
+              <ShieldCheck size={13} />
+              <span>Admins ({adminCount})</span>
+            </button>
+          </div>
+
           {isLoading ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)' }}>
               <Loader2 size={16} className="spin" />
               <span>Loading registered users...</span>
             </div>
           ) : filteredProfiles.length === 0 ? (
-            <p className="field-hint">No registered users found yet.</p>
+            <p className="field-hint">No registered accounts match this filter.</p>
           ) : (
             <div className="admin-list">
               {filteredProfiles.map((p) => {
@@ -389,7 +438,17 @@ export function AdminPortal({
                 const isRestricted = p.is_restricted || restrictedMap.has(emailLower);
                 const isSelf = p.id === currentUser?.id;
                 const roleLabel =
-                  p.role === 'admin' ? 'Admin' : p.role === 'teacher' ? 'Teacher' : 'Student';
+                  p.role === 'admin'
+                    ? 'Admin'
+                    : p.role === 'teacher'
+                      ? 'Mentor / Teacher'
+                      : 'User / Student';
+                const emailPrefix =
+                  p.role === 'admin'
+                    ? 'Admin Email'
+                    : p.role === 'teacher'
+                      ? 'Mentor Email'
+                      : 'Student Email';
                 const roleBadgeClass =
                   p.role === 'admin'
                     ? 'badge-blue'
@@ -415,13 +474,22 @@ export function AdminPortal({
                         <div>
                           <div style={{ fontWeight: 700, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <span>{p.full_name || 'User'}</span>
-                            <span className={`badge ${roleBadgeClass}`}>{roleLabel}</span>
+                            <span className={`badge ${roleBadgeClass}`}>
+                              {p.role === 'admin' ? (
+                                <ShieldCheck size={12} />
+                              ) : p.role === 'teacher' ? (
+                                <GraduationCap size={12} />
+                              ) : (
+                                <User size={12} />
+                              )}
+                              <span>{roleLabel}</span>
+                            </span>
                             {!p.is_active && <span className="badge badge-medium">Deactivated</span>}
                             {isRestricted && <span className="badge badge-hard">Restricted</span>}
                             {p.is_active && !isRestricted && <span className="badge badge-easy">Active</span>}
                           </div>
                           <div className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            {p.email} · Last seen {formatDateTime(p.last_seen_at)}
+                            <strong>{emailPrefix}:</strong> {p.email} · Last seen {formatDateTime(p.last_seen_at)}
                           </div>
                         </div>
                       </div>

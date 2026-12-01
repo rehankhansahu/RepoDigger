@@ -321,6 +321,15 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
         is_restricted: false,
         last_seen_at: '2026-11-30T09:00:00Z',
       },
+      {
+        id: 'tea1',
+        email: 'ayesha@gmail.com',
+        full_name: 'Prof. Ayesha',
+        role: 'teacher',
+        is_active: true,
+        is_restricted: false,
+        last_seen_at: '2026-11-30T09:05:00Z',
+      },
     ];
     mockSupabaseState.attempts = [
       {
@@ -341,7 +350,16 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     await waitFor(() => {
       expect(screen.getByText('Admin Control Center')).toBeInTheDocument();
       expect(screen.getByText('Ali Raza')).toBeInTheDocument();
+      expect(screen.getByText('Prof. Ayesha')).toBeInTheDocument();
+      expect(screen.getByText(/Student Email:/i)).toBeInTheDocument();
+      expect(screen.getByText(/Mentor Email:/i)).toBeInTheDocument();
     });
+
+    // Filter to Mentors / Teachers only
+    fireEvent.click(screen.getByRole('button', { name: /Mentors \/ Teachers \(1\)/i }));
+    expect(screen.getByText('Prof. Ayesha')).toBeInTheDocument();
+    expect(screen.queryByText('Ali Raza')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^All \(3\)/i }));
 
     // Restrict an email
     fireEvent.change(screen.getByLabelText(/Email to restrict/i), {
