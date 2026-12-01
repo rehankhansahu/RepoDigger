@@ -149,12 +149,8 @@ export function AuthStep({
     <section className="card" style={{ maxWidth: '840px', margin: '6px auto', padding: '22px 24px' }}>
       <div className="section-stack" style={{ gap: '20px' }}>
         <div className="card-header" style={{ marginBottom: 0 }}>
-          <div className="row-between" style={{ marginBottom: '10px' }}>
-            <span className="badge badge-blue" style={{ padding: '6px 12px', fontSize: '0.8rem' }}>
-              <ShieldCheck size={14} />
-              <span>User, Mentor &amp; Admin Portals</span>
-            </span>
-            {configured && !initialCfg.fromEnv && (
+          {configured && !initialCfg.fromEnv && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '6px' }}>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -163,8 +159,8 @@ export function AuthStep({
                 <Database size={14} />
                 <span>{showSetup ? 'Hide Backend Setup' : 'Supabase Config'}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
           <h2 className="card-title" style={{ fontSize: '1.75rem', marginBottom: '6px' }}>
             {isSharedQuizPending ? 'Sign In Required for Proctored Quiz' : 'Welcome to RepoDigger'}
           </h2>
