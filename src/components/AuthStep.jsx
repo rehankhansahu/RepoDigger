@@ -146,30 +146,46 @@ export function AuthStep({
   }
 
   return (
-    <section className="card" style={{ maxWidth: '840px', margin: '6px auto', padding: '22px 24px' }}>
-      <div className="section-stack" style={{ gap: '20px' }}>
-        <div className="card-header" style={{ marginBottom: 0 }}>
-          {configured && !initialCfg.fromEnv && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '6px' }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setShowSetup((s) => !s)}
-              >
-                <Database size={14} />
-                <span>{showSetup ? 'Hide Backend Setup' : 'Supabase Config'}</span>
-              </button>
-            </div>
-          )}
-          <h2 className="card-title" style={{ fontSize: '1.65rem', marginBottom: 0 }}>
-            {isSharedQuizPending ? 'Sign In Required for Quiz' : 'Welcome to RepoDigger'}
-          </h2>
-          {isSharedQuizPending && (
-            <p className="card-subtitle" style={{ fontSize: '0.94rem', marginTop: '4px' }}>
-              Sign in with Google to start your assigned quiz.
-            </p>
-          )}
-        </div>
+    <div
+      style={{
+        minHeight: 'calc(100vh - 136px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '100%',
+      }}
+    >
+      <section
+        className="card"
+        style={{
+          width: '100%',
+          maxWidth: '880px',
+          padding: '28px 30px',
+        }}
+      >
+        <div className="section-stack" style={{ gap: '20px' }}>
+          <div className="card-header" style={{ marginBottom: 0, textAlign: 'center' }}>
+            {configured && !initialCfg.fromEnv && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '6px' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowSetup((s) => !s)}
+                >
+                  <Database size={14} />
+                  <span>{showSetup ? 'Hide Backend Setup' : 'Supabase Config'}</span>
+                </button>
+              </div>
+            )}
+            <h2 className="card-title" style={{ fontSize: '1.75rem', marginBottom: 0 }}>
+              {isSharedQuizPending ? 'Sign In Required for Quiz' : 'Welcome to RepoDigger'}
+            </h2>
+            {isSharedQuizPending && (
+              <p className="card-subtitle" style={{ fontSize: '0.94rem', marginTop: '4px' }}>
+                Sign in with Google to start your assigned quiz.
+              </p>
+            )}
+          </div>
 
         {(localError || authError) && (
           <div className="alert alert-danger" role="alert">
@@ -199,29 +215,31 @@ export function AuthStep({
         )}
 
         {configured && !showUserPortalOptions && (
-          <div className="section-stack" style={{ gap: '16px' }}>
-            {/* Large Primary Google Sign-In CTA */}
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{
-                width: '100%',
-                minHeight: '60px',
-                padding: '16px 24px',
-                fontSize: '1.12rem',
-                fontWeight: 700,
-                borderRadius: '14px',
-                boxShadow: '0 8px 24px rgba(37, 99, 235, 0.28)',
-              }}
-              onClick={() => handleGoogleSignIn()}
-              disabled={isSigningIn}
-            >
-              {isSigningIn ? <Loader2 size={22} className="spin" /> : <Sparkles size={22} />}
-              <span>{isSigningIn ? 'Redirecting to Google...' : 'Sign in with Google'}</span>
-              {!isSigningIn && <ArrowRight size={20} />}
-            </button>
+          <div className="section-stack" style={{ gap: '18px' }}>
+            {/* Centered Primary Google Sign-In CTA */}
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{
+                  minHeight: '50px',
+                  minWidth: '290px',
+                  padding: '12px 28px',
+                  fontSize: '1.02rem',
+                  fontWeight: 700,
+                  borderRadius: '12px',
+                  boxShadow: '0 8px 20px rgba(37, 99, 235, 0.25)',
+                }}
+                onClick={() => handleGoogleSignIn()}
+                disabled={isSigningIn}
+              >
+                {isSigningIn ? <Loader2 size={20} className="spin" /> : <Sparkles size={20} />}
+                <span>{isSigningIn ? 'Redirecting to Google...' : 'Sign in with Google'}</span>
+                {!isSigningIn && <ArrowRight size={18} />}
+              </button>
+            </div>
 
-            {/* 3 Large Role Entry Cards with Crisp Action Buttons */}
+            {/* 3 Equal-Height Role Entry Cards */}
             <div
               style={{
                 display: 'grid',
@@ -265,7 +283,7 @@ export function AuthStep({
                   className="btn btn-primary btn-sm"
                   onClick={() => setShowUserPortalOptions(true)}
                   disabled={isSigningIn}
-                  style={{ alignSelf: 'flex-start', borderRadius: '9px' }}
+                  style={{ width: '100%', borderRadius: '9px' }}
                 >
                   <span>Enter as Student</span>
                   <ArrowRight size={14} />
@@ -300,7 +318,7 @@ export function AuthStep({
                     <span>Mentor Desk</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                    Publish quizzes &amp; review attempts.
+                    Publish &amp; grade quizzes.
                   </p>
                 </div>
                 <button
@@ -308,10 +326,7 @@ export function AuthStep({
                   className="btn btn-mentor btn-sm"
                   onClick={() => handleGoogleSignIn('mentor')}
                   disabled={isSigningIn}
-                  style={{
-                    alignSelf: 'flex-start',
-                    borderRadius: '9px',
-                  }}
+                  style={{ width: '100%', borderRadius: '9px' }}
                 >
                   <span>Open Mentor Desk</span>
                   <ArrowRight size={14} />
@@ -354,7 +369,7 @@ export function AuthStep({
                   className="btn btn-admin btn-sm"
                   onClick={() => handleGoogleSignIn('admin')}
                   disabled={isSigningIn}
-                  style={{ alignSelf: 'flex-start', borderRadius: '9px' }}
+                  style={{ width: '100%', borderRadius: '9px' }}
                 >
                   <span>Admin Control</span>
                   <ArrowRight size={14} />
@@ -428,10 +443,9 @@ export function AuthStep({
                   onClick={() => handleGoogleSignIn('assigned')}
                   disabled={isSigningIn}
                   style={{
-                    alignSelf: 'flex-start',
+                    width: '100%',
                     borderRadius: '9px',
                     whiteSpace: 'normal',
-                    textAlign: 'left',
                   }}
                 >
                   {isSigningIn ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
@@ -478,10 +492,9 @@ export function AuthStep({
                   onClick={() => onStartSelfPractice?.()}
                   disabled={isSigningIn}
                   style={{
-                    alignSelf: 'flex-start',
+                    width: '100%',
                     borderRadius: '9px',
                     whiteSpace: 'normal',
-                    textAlign: 'left',
                   }}
                 >
                   <Code2 size={14} />
@@ -554,5 +567,6 @@ export function AuthStep({
         )}
       </div>
     </section>
+    </div>
   );
 }

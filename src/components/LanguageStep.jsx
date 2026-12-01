@@ -26,6 +26,7 @@ export function LanguageStep({
                 <span className="choice-card-title">{t('en', 'language.enTitle')}</span>
               </span>
             </div>
+            <p className="choice-card-desc">Technical English questions &amp; explanations.</p>
           </button>
 
           <button
@@ -39,6 +40,7 @@ export function LanguageStep({
                 <span className="choice-card-title">{t('en', 'language.hinglishTitle')}</span>
               </span>
             </div>
+            <p className="choice-card-desc">Roman Urdu questions &amp; explanations.</p>
           </button>
         </div>
       </div>
