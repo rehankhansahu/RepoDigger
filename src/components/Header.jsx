@@ -230,7 +230,7 @@ export function Header({
                   onClick={() => onSwitchPortal('admin')}
                 >
                   <ShieldCheck size={15} />
-                  <span>Admin Portal</span>
+                  <span>Super Admin</span>
                 </button>
               )}
             </>

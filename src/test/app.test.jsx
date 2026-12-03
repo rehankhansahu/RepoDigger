@@ -154,7 +154,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.getByRole('button', { name: /Sign in with Google/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Enter as Student/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Open Mentor Desk/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Admin Control/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Open Super Admin/i })).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Gemini Status/i })).not.toBeInTheDocument();
 
@@ -353,7 +353,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('Admin Control Center')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Super Admin' })).toBeInTheDocument();
       expect(screen.getByText('Ali Raza')).toBeInTheDocument();
       expect(screen.getByText('Prof. Ayesha')).toBeInTheDocument();
       expect(screen.getByText(/Student Email:/i)).toBeInTheDocument();
@@ -550,7 +550,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
 
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText('Admin Control Center')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Super Admin' })).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Attempts & Cheating Alerts/i }));
@@ -604,10 +604,10 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.getByText('API Architecture Quiz')).toBeInTheDocument();
     });
 
-    // Teacher sees User Portal and Mentor Desk buttons, but NOT Admin Portal
+    // Teacher sees User Portal and Mentor Desk buttons, but NOT Super Admin
     expect(screen.getByRole('button', { name: /User Portal/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Mentor Desk/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Admin Portal/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
 
     // Permanent demo repo dropdown includes all 3 repos and launches demo quiz
     window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaDemoKey');
@@ -651,7 +651,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.getByRole('heading', { name: 'Mentor Desk' })).toBeInTheDocument();
       expect(screen.getByLabelText(/Demo Repositories/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Admin Portal/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
   });
 
   it('allows Admin ShareQuizPanel to generate different questions, assign specific email, and set specific time', async () => {

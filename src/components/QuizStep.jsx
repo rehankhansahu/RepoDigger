@@ -120,7 +120,7 @@ export function QuizStep({
                 <li>Do <strong>NOT</strong> switch tabs, minimize the browser, or open another app/window.</li>
                 <li>Do <strong>NOT</strong> right-click, copy text, or press DevTools shortcuts (F12 / Ctrl+Shift+I).</li>
                 <li>Do <strong>NOT</strong> exit fullscreen once the quiz begins.</li>
-                <li>Any violation immediately ends the quiz and reports your email + reason to the Admin Portal.</li>
+                <li>Any violation immediately ends the quiz and reports your email + reason to Super Admin.</li>
               </ul>
             </div>
           </div>

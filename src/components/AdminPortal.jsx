@@ -84,7 +84,7 @@ export function AdminPortal({
       setSharedQuizzes(quizzes);
       setAttempts(atts);
     } catch (err) {
-      setError(err?.message || 'Failed to load Admin Portal data from Supabase.');
+      setError(err?.message || 'Failed to load Super Admin data from Supabase.');
     } finally {
       setIsLoading(false);
     }
@@ -169,7 +169,7 @@ export function AdminPortal({
       } else {
         await restrictEmail({
           email,
-          reason: 'Restricted from Admin Portal',
+          reason: 'Restricted from Super Admin',
           adminEmail: currentUser?.email || 'admin',
         });
         showToast(`Restricted ${email}`);
@@ -210,11 +210,11 @@ export function AdminPortal({
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
               <span className="badge badge-blue">
                 <ShieldCheck size={13} />
-                <span>Admin Portal</span>
+                <span>Super Admin</span>
               </span>
               <span className="badge badge-neutral mono">{currentUser?.email}</span>
             </div>
-            <h2 className="card-title">Admin Control Center</h2>
+            <h2 className="card-title">Super Admin</h2>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

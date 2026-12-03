@@ -351,7 +351,7 @@ export function AuthStep({
                     }}
                   >
                     <ShieldCheck size={18} />
-                    <span>Admin Portal</span>
+                    <span>Super Admin</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
                     Manage users, roles &amp; logs.
@@ -364,7 +364,7 @@ export function AuthStep({
                   disabled={isSigningIn}
                   style={{ width: '100%', borderRadius: '9px' }}
                 >
-                  <span>Admin Control</span>
+                  <span>Open Super Admin</span>
                   <ArrowRight size={14} />
                 </button>
               </div>
@@ -549,7 +549,7 @@ export function AuthStep({
                 placeholder="sir@gmail.com"
               />
               <span className="field-hint">
-                These Google accounts automatically get Admin Portal access.
+                These Google accounts automatically get Super Admin access.
               </span>
             </div>
 
