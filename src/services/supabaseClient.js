@@ -691,3 +691,59 @@ export function subscribeAdminUpdates({ onAttemptChange, onProfileChange }) {
     supabase.removeChannel(channel);
   };
 }
+
+// ==================== Global App Settings (Read-Only Mode) ====================
+
+export async function fetchAppSettings() {
+  const supabase = getSupabase();
+  if (!supabase) return { read_only_mode: false };
+  const { data, error } = await supabase
+    .from('app_settings')
+    .select('*')
+    .eq('id', 'global')
+    .maybeSingle();
+  if (error) return { read_only_mode: false };
+  return data || { read_only_mode: false };
+}
+
+export async function setReadOnlyMode(enabled, adminEmail = '') {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase
+    .from('app_settings')
+    .upsert(
+      {
+        id: 'global',
+        read_only_mode: Boolean(enabled),
+        updated_at: new Date().toISOString(),
+        updated_by: (adminEmail || '').toLowerCase() || null,
+      },
+      { onConflict: 'id' }
+    )
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export function subscribeAppSettings(onSettingsChange) {
+  const supabase = getSupabase();
+  if (!supabase) return () => {};
+
+  const channel = supabase
+    .channel('global-app-settings')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'app_settings', filter: 'id=eq.global' },
+      (payload) => {
+        if (payload?.new) {
+          onSettingsChange?.(payload.new);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}

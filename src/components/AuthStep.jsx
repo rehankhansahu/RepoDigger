@@ -26,6 +26,7 @@ export function AuthStep({
   authError = '',
   blockedProfile = null,
   isSharedQuizPending = false,
+  readOnlyMode = false,
   onSignOut,
   onConfigSaved,
   onStartSelfPractice,
@@ -207,6 +208,15 @@ export function AuthStep({
           </div>
         )}
 
+        {readOnlyMode && (
+          <div className="alert alert-danger" role="alert">
+            <Lock size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>
+              <strong>Read-Only Mode Active:</strong> User Portal and Mentor Desk are currently disabled. Only <strong>Super Admin</strong> can sign in and manage the site.
+            </span>
+          </div>
+        )}
+
         {configured && !showUserPortalOptions && (
           <div className="section-stack" style={{ gap: '18px' }}>
             {/* Centered Primary Google Sign-In CTA */}
@@ -275,11 +285,11 @@ export function AuthStep({
                   type="button"
                   className="btn btn-primary btn-sm"
                   onClick={() => setShowUserPortalOptions(true)}
-                  disabled={isSigningIn}
+                  disabled={isSigningIn || readOnlyMode}
                   style={{ width: '100%', borderRadius: '9px' }}
                 >
-                  <span>Enter as Student</span>
-                  <ArrowRight size={14} />
+                  <span>{readOnlyMode ? 'Read-Only Locked' : 'Enter as Student'}</span>
+                  {!readOnlyMode && <ArrowRight size={14} />}
                 </button>
               </div>
 
@@ -318,11 +328,11 @@ export function AuthStep({
                   type="button"
                   className="btn btn-mentor btn-sm"
                   onClick={() => handleGoogleSignIn('mentor')}
-                  disabled={isSigningIn}
+                  disabled={isSigningIn || readOnlyMode}
                   style={{ width: '100%', borderRadius: '9px' }}
                 >
-                  <span>Open Mentor Desk</span>
-                  <ArrowRight size={14} />
+                  <span>{readOnlyMode ? 'Read-Only Locked' : 'Open Mentor Desk'}</span>
+                  {!readOnlyMode && <ArrowRight size={14} />}
                 </button>
               </div>
 

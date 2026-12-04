@@ -20,6 +20,7 @@ const mockSupabaseState = {
   attempts: [],
   sharedQuizById: null,
   existingAttempt: null,
+  readOnlyMode: false,
 };
 
 const createSharedQuizMock = vi.fn(async (payload) => ({
@@ -107,6 +108,12 @@ vi.mock('../services/supabaseClient.js', () => ({
   deleteQuizAttempt: (...args) => deleteQuizAttemptMock(...args),
   fetchAllQuizAttempts: vi.fn(async () => mockSupabaseState.attempts),
   subscribeAdminUpdates: vi.fn(() => () => {}),
+  fetchAppSettings: vi.fn(async () => ({ read_only_mode: mockSupabaseState.readOnlyMode })),
+  setReadOnlyMode: vi.fn(async (enabled) => {
+    mockSupabaseState.readOnlyMode = Boolean(enabled);
+    return { id: 'global', read_only_mode: mockSupabaseState.readOnlyMode };
+  }),
+  subscribeAppSettings: vi.fn(() => () => {}),
 }));
 
 describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
@@ -138,6 +145,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     mockSupabaseState.attempts = [];
     mockSupabaseState.sharedQuizById = null;
     mockSupabaseState.existingAttempt = null;
+    mockSupabaseState.readOnlyMode = false;
     vi.clearAllMocks();
   });
 
@@ -652,6 +660,70 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.getByLabelText(/Demo Repositories/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
+  });
+
+  it('enforces Read-Only Mode from Super Admin and locks all other portals', async () => {
+    mockSupabaseState.session = {
+      user: { id: 'admin1', email: 'sir@gmail.com', user_metadata: { full_name: 'Sir Rehan' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'admin1',
+      email: 'sir@gmail.com',
+      full_name: 'Sir Rehan',
+      role: 'admin',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: true,
+      blocked: false,
+    };
+
+    const { unmount } = render(<App />);
+
+    const enableBtn = await screen.findByRole('button', { name: /Enable Read-Only Mode/i });
+    fireEvent.click(enableBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('READ-ONLY MODE ON')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Disable Read-Only Mode/i })).toBeInTheDocument();
+    });
+    // When Read-Only Mode is ON, only Super Admin tab remains in Header
+    expect(screen.queryByRole('button', { name: /User Portal/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mentor Desk/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Super Admin$/i })).toBeInTheDocument();
+    unmount();
+
+    // Non-admin user is locked to Read-Only Mode screen
+    mockSupabaseState.session = {
+      user: { id: 'u1', email: 'student@gmail.com', user_metadata: { full_name: 'Ali Student' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'u1',
+      email: 'student@gmail.com',
+      full_name: 'Ali Student',
+      role: 'user',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      blocked: false,
+    };
+
+    const { unmount: unmountStudent } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Read-Only Mode Active/i })).toBeInTheDocument();
+    });
+    unmountStudent();
+
+    // Signed-out Welcome screen locks User Portal and Mentor Desk while keeping Super Admin sign-in available
+    mockSupabaseState.session = null;
+    mockSupabaseState.profile = null;
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/Read-Only Mode Active:/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Open Super Admin/i })).toBeEnabled();
+      const lockedButtons = screen.getAllByRole('button', { name: /Read-Only Locked/i });
+      expect(lockedButtons.length).toBe(2);
+      lockedButtons.forEach((btn) => expect(btn).toBeDisabled());
+    });
   });
 
   it('allows Admin ShareQuizPanel to generate different questions, assign specific email, and set specific time', async () => {

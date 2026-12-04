@@ -65,6 +65,48 @@ create table if not exists public.quiz_attempts (
   completed_at timestamptz
 );
 
+-- 5. Global App Settings (Super Admin controls Read-Only Mode)
+create table if not exists public.app_settings (
+  id text primary key default 'global',
+  read_only_mode boolean not null default false,
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+
+insert into public.app_settings (id, read_only_mode)
+values ('global', false)
+on conflict (id) do nothing;
+
+alter table public.app_settings enable row level security;
+
+create or replace function private.is_read_only_mode()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    (select read_only_mode from public.app_settings where id = 'global' limit 1),
+    false
+  );
+$$;
+
+grant execute on function private.is_read_only_mode() to authenticated, anon;
+
+drop policy if exists "Anyone reads app settings" on public.app_settings;
+create policy "Anyone reads app settings"
+  on public.app_settings for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Admins manage app settings" on public.app_settings;
+create policy "Admins manage app settings"
+  on public.app_settings for all
+  to authenticated
+  using (private.is_admin())
+  with check (private.is_admin());
+
 -- Performance indexes
 create index if not exists idx_shared_quizzes_created_by on public.shared_quizzes(created_by);
 create index if not exists idx_shared_quizzes_assigned_emails on public.shared_quizzes using gin (assigned_emails);
@@ -248,7 +290,8 @@ create policy "Admins and owners manage shared quizzes"
   using (
     private.is_admin()
     or (
-      created_by = (select auth.uid())
+      not private.is_read_only_mode()
+      and created_by = (select auth.uid())
       and exists (
         select 1 from public.profiles p
         where p.id = (select auth.uid()) and p.is_active = true and p.is_restricted = false
@@ -258,7 +301,8 @@ create policy "Admins and owners manage shared quizzes"
   with check (
     private.is_admin()
     or (
-      created_by = (select auth.uid())
+      not private.is_read_only_mode()
+      and created_by = (select auth.uid())
       and exists (
         select 1 from public.profiles p
         where p.id = (select auth.uid()) and p.is_active = true and p.is_restricted = false
@@ -285,7 +329,10 @@ drop policy if exists "Students insert own attempts" on public.quiz_attempts;
 create policy "Students insert own attempts"
   on public.quiz_attempts for insert
   to authenticated
-  with check ((select auth.uid()) = user_id);
+  with check (
+    (select auth.uid()) = user_id
+    and (private.is_admin() or not private.is_read_only_mode())
+  );
 
 drop policy if exists "Students update own active attempts or admin updates" on public.quiz_attempts;
 create policy "Students update own active attempts or admin updates"
@@ -293,11 +340,11 @@ create policy "Students update own active attempts or admin updates"
   to authenticated
   using (
     private.is_admin()
-    or ((select auth.uid()) = user_id and status <> 'terminated_cheating')
+    or (not private.is_read_only_mode() and (select auth.uid()) = user_id and status <> 'terminated_cheating')
   )
   with check (
     private.is_admin()
-    or (select auth.uid()) = user_id
+    or (not private.is_read_only_mode() and (select auth.uid()) = user_id)
   );
 
 drop policy if exists "Admins delete attempts" on public.quiz_attempts;
@@ -307,9 +354,12 @@ create policy "Admins and quiz creators delete attempts"
   to authenticated
   using (
     private.is_admin()
-    or exists (
-      select 1 from public.shared_quizzes sq
-      where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
+    or (
+      not private.is_read_only_mode()
+      and exists (
+        select 1 from public.shared_quizzes sq
+        where sq.id = quiz_attempts.quiz_id and sq.created_by = (select auth.uid())
+      )
     )
   );
 
@@ -327,5 +377,11 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'profiles'
   ) then
     alter publication supabase_realtime add table public.profiles;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'app_settings'
+  ) then
+    alter publication supabase_realtime add table public.app_settings;
   end if;
 end $$;

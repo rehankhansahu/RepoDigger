@@ -506,10 +506,12 @@ export function SharedQuizzesTab({
     <div className="card section-stack">
       <div className="row-between">
         <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>{title}</h3>
-        <button type="button" className="btn btn-primary btn-sm" onClick={onGoToGenerator}>
-          <Plus size={14} />
-          <span>New Repo Quiz URL</span>
-        </button>
+        {onGoToGenerator && (
+          <button type="button" className="btn btn-primary btn-sm" onClick={onGoToGenerator}>
+            <Plus size={14} />
+            <span>New Repo Quiz URL</span>
+          </button>
+        )}
       </div>
 
       {sharedQuizzes.length === 0 ? (

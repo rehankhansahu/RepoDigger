@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, Loader2, Lock, LogOut } from 'lucide-react';
 import { Header } from './components/Header.jsx';
 import { Stepper, STEP_ORDER } from './components/Stepper.jsx';
 import { SettingsStep } from './components/SettingsStep.jsx';
@@ -47,14 +47,17 @@ import { generateRepoQuiz } from './services/quizPipeline.js';
 import {
   completeQuizAttempt,
   fetchAndSyncUserProfile,
+  fetchAppSettings,
   fetchAssignedQuizzesForUser,
   fetchSharedQuizById,
   fetchUserQuizAttempt,
   getSupabase,
   isSupabaseConfigured,
   reportCheatingViolation,
+  setReadOnlyMode,
   signOutUser,
   startQuizAttempt,
+  subscribeAppSettings,
 } from './services/supabaseClient.js';
 
 function getInitialQuizParam() {
@@ -81,6 +84,8 @@ export function App() {
   const [authError, setAuthError] = useState('');
   const [activePortal, setActivePortal] = useState('user');
   const [guestMode, setGuestMode] = useState(false);
+  const [readOnlyMode, setReadOnlyModeState] = useState(false);
+  const [isTogglingReadOnly, setIsTogglingReadOnly] = useState(false);
 
   // Shared Proctored Quiz URL state (?quiz=...)
   const [pendingQuizId, setPendingQuizId] = useState(() => getInitialQuizParam());
@@ -241,6 +246,29 @@ export function App() {
       subscription?.unsubscribe();
     };
   }, [configVersion, pendingQuizId]);
+
+  // Fetch & subscribe to global Read-Only Mode setting
+  useEffect(() => {
+    let cancelled = false;
+    fetchAppSettings()
+      .then((settings) => {
+        if (!cancelled) {
+          setReadOnlyModeState(Boolean(settings?.read_only_mode));
+        }
+      })
+      .catch(() => {});
+
+    const unsubscribe = subscribeAppSettings((settings) => {
+      if (!cancelled && settings) {
+        setReadOnlyModeState(Boolean(settings.read_only_mode));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [configVersion]);
 
   const openSharedQuiz = useCallback(
     async (quiz) => {
@@ -423,7 +451,8 @@ export function App() {
     isProctoredQuiz &&
     proctorStarted &&
     !terminatedViolation &&
-    questions.length > 0;
+    questions.length > 0 &&
+    !(readOnlyMode && !userProfile?.isAdmin);
 
   useQuizProctoring({
     enabled: proctoringEnabled,
@@ -505,7 +534,22 @@ export function App() {
     await signOutUser(session?.user?.id || null);
     setSession(null);
     setUserProfile(null);
+    setGuestMode(false);
     setActivePortal('user');
+  };
+
+  const handleToggleReadOnlyMode = async (nextEnabled) => {
+    setIsTogglingReadOnly(true);
+    try {
+      const updated = await setReadOnlyMode(nextEnabled, session?.user?.email || '');
+      const nextState = Boolean(updated?.read_only_mode ?? nextEnabled);
+      setReadOnlyModeState(nextState);
+      if (nextState) {
+        setActivePortal('admin');
+      }
+    } finally {
+      setIsTogglingReadOnly(false);
+    }
   };
 
   const clearSharedQuizUrlParam = () => {
@@ -791,8 +835,13 @@ export function App() {
   const isTeacher = Boolean(userProfile?.isTeacher || mentorUnlockedLocally);
   const canMentor = isAdmin || isTeacher;
   const showQuizSidebar =
-    canEnterApp && activePortal === 'user' && currentStep === 'quiz' && !sharedQuizError;
+    canEnterApp &&
+    !readOnlyMode &&
+    activePortal === 'user' &&
+    currentStep === 'quiz' &&
+    !sharedQuizError;
 
+  const effectivePortal = readOnlyMode && isAdmin ? 'admin' : activePortal;
   const lockNav = isRunning || proctoringEnabled;
 
   return (
@@ -801,13 +850,17 @@ export function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onOpenSettings={() => {
-          if (!lockNav) {
+          if (!lockNav && !readOnlyMode) {
             setActivePortal('user');
             setCurrentStep('settings');
           }
         }}
         onLogoClick={() => {
           if (!lockNav) {
+            if (readOnlyMode && isAdmin) {
+              setActivePortal('admin');
+              return;
+            }
             setActivePortal(isAdmin ? 'admin' : isTeacher ? 'mentor' : 'user');
             setCurrentStep(geminiKey ? 'repo' : 'settings');
           }
@@ -816,9 +869,10 @@ export function App() {
         isGuest={isGuestUser}
         isAdmin={isAdmin}
         isTeacher={isTeacher}
-        activePortal={activePortal}
+        readOnlyMode={readOnlyMode}
+        activePortal={effectivePortal}
         onSwitchPortal={(portal) => {
-          if (lockNav) return;
+          if (lockNav || readOnlyMode) return;
           if (portal === 'admin' && isAdmin) {
             setActivePortal('admin');
           } else if (portal === 'mentor' && canMentor) {
@@ -853,26 +907,76 @@ export function App() {
               authError={authError}
               blockedProfile={userProfile?.blocked ? userProfile : null}
               isSharedQuizPending={Boolean(pendingQuizId)}
+              readOnlyMode={readOnlyMode}
               onSignOut={handleSignOut}
               onConfigSaved={() => setConfigVersion((v) => v + 1)}
               onStartSelfPractice={() => {
+                if (readOnlyMode) return;
                 setGuestMode(true);
                 setActivePortal('user');
                 setCurrentStep(geminiKey ? 'repo' : 'settings');
               }}
             />
-          ) : activePortal === 'admin' && isAdmin ? (
+          ) : readOnlyMode && !isAdmin ? (
+            <section className="card" style={{ maxWidth: '580px', margin: '18px auto' }}>
+              <div className="section-stack" style={{ textAlign: 'center', alignItems: 'center' }}>
+                <div
+                  style={{
+                    width: '54px',
+                    height: '54px',
+                    borderRadius: '14px',
+                    background: 'var(--danger-bg)',
+                    color: 'var(--danger-accent)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '1px solid var(--danger-border)',
+                  }}
+                >
+                  <Lock size={26} />
+                </div>
+
+                <div>
+                  <h2 className="card-title" style={{ marginBottom: '6px' }}>
+                    Read-Only Mode Active
+                  </h2>
+                  <p className="card-subtitle">
+                    Website is currently in <strong>Read-Only Mode</strong> enabled by Super Admin. User Portal and Mentor Desk are paused; only Super Admin is active.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    if (session?.user) {
+                      handleSignOut();
+                    } else {
+                      setGuestMode(false);
+                    }
+                  }}
+                >
+                  <LogOut size={16} />
+                  <span>{session?.user ? 'Sign Out' : 'Back to Home'}</span>
+                </button>
+              </div>
+            </section>
+          ) : effectivePortal === 'admin' && isAdmin ? (
             <AdminPortal
               currentUser={session.user}
+              readOnlyMode={readOnlyMode}
+              onToggleReadOnlyMode={handleToggleReadOnlyMode}
+              isTogglingReadOnly={isTogglingReadOnly}
               onRefreshGitHubLimit={refreshGitHubRateLimit}
               onOpenMentorDesk={() => setActivePortal('mentor')}
               onGoToGenerator={() => {
+                if (readOnlyMode) return;
                 clearSharedQuizUrlParam();
                 setActivePortal('user');
                 setCurrentStep(geminiKey ? 'repo' : 'settings');
               }}
             />
-          ) : activePortal === 'mentor' && canMentor ? (
+          ) : effectivePortal === 'mentor' && canMentor ? (
             <MentorDesk
               currentUser={session.user}
               onGoToGenerator={(prefillRepoUrl = '') => {

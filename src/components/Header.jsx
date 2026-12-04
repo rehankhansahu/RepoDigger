@@ -50,6 +50,7 @@ export function Header({
   isGuest = false,
   isAdmin = false,
   isTeacher = false,
+  readOnlyMode = false,
   activePortal = 'user',
   onSwitchPortal,
   onSignOut,
@@ -207,22 +208,26 @@ export function Header({
 
           {user && (isAdmin || isTeacher) && onSwitchPortal && !lockNavigation && (
             <>
-              <button
-                type="button"
-                className={`icon-btn ${activePortal === 'user' ? 'active-status' : ''}`}
-                onClick={() => onSwitchPortal('user')}
-              >
-                <User size={15} />
-                <span>User Portal</span>
-              </button>
-              <button
-                type="button"
-                className={`icon-btn ${activePortal === 'mentor' ? 'active-status' : ''}`}
-                onClick={() => onSwitchPortal('mentor')}
-              >
-                <GraduationCap size={15} />
-                <span>Mentor Desk</span>
-              </button>
+              {!readOnlyMode && (
+                <>
+                  <button
+                    type="button"
+                    className={`icon-btn ${activePortal === 'user' ? 'active-status' : ''}`}
+                    onClick={() => onSwitchPortal('user')}
+                  >
+                    <User size={15} />
+                    <span>User Portal</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn ${activePortal === 'mentor' ? 'active-status' : ''}`}
+                    onClick={() => onSwitchPortal('mentor')}
+                  >
+                    <GraduationCap size={15} />
+                    <span>Mentor Desk</span>
+                  </button>
+                </>
+              )}
               {isAdmin && (
                 <button
                   type="button"
@@ -236,14 +241,14 @@ export function Header({
             </>
           )}
 
-          {(user || isGuest) && !isAdmin && !isTeacher && (
+          {(user || isGuest) && !isAdmin && !isTeacher && !readOnlyMode && (
             <span className="badge badge-blue" style={{ padding: '6px 10px' }}>
               <User size={13} />
               <span>{isGuest && !user ? 'Self Practice' : 'User Portal'}</span>
             </span>
           )}
 
-          {(user || isGuest) && !lockNavigation && (
+          {(user || isGuest) && !lockNavigation && !readOnlyMode && (
             <button
               type="button"
               className="icon-btn"

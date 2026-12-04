@@ -9,10 +9,12 @@ import {
   GraduationCap,
   Link2,
   Loader2,
+  Lock,
   RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
+  Unlock,
   User,
   Users,
 } from 'lucide-react';
@@ -42,6 +44,9 @@ export function AdminPortal({
   onGoToGenerator,
   onOpenMentorDesk,
   onRefreshGitHubLimit,
+  readOnlyMode = false,
+  onToggleReadOnlyMode,
+  isTogglingReadOnly = false,
 }) {
   const apiStats = useApiStats();
   const [activeTab, setActiveTab] = useState('users'); // 'users' | 'attempts' | 'quizzes' | 'limits'
@@ -222,7 +227,7 @@ export function AdminPortal({
               <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
               <span>Refresh</span>
             </button>
-            {onOpenMentorDesk && (
+            {onOpenMentorDesk && !readOnlyMode && (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenMentorDesk}>
                 <GraduationCap size={15} />
                 <span>Open Mentor Desk</span>
@@ -230,6 +235,49 @@ export function AdminPortal({
             )}
           </div>
         </div>
+
+        {/* Global Read-Only Mode Control */}
+        {onToggleReadOnlyMode && (
+          <div
+            className="card-subtle"
+            style={{
+              marginBottom: '16px',
+              border: readOnlyMode
+                ? '1.5px solid var(--danger-border)'
+                : '1px solid var(--border-default)',
+              background: readOnlyMode ? 'var(--danger-bg)' : undefined,
+            }}
+          >
+            <div className="row-between">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <span className={`badge ${readOnlyMode ? 'badge-hard' : 'badge-easy'}`}>
+                  {readOnlyMode ? <Lock size={12} /> : <Unlock size={12} />}
+                  <span>{readOnlyMode ? 'READ-ONLY MODE ON' : 'Website Active'}</span>
+                </span>
+                <span style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                  {readOnlyMode
+                    ? 'Entire website is in Read-Only Mode. Only Super Admin works right now.'
+                    : 'All portals (User Portal, Mentor Desk, Super Admin) are active.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${readOnlyMode ? 'btn-primary' : 'btn-danger-outline'}`}
+                onClick={() => onToggleReadOnlyMode(!readOnlyMode)}
+                disabled={isTogglingReadOnly}
+              >
+                {isTogglingReadOnly ? (
+                  <Loader2 size={14} className="spin" />
+                ) : readOnlyMode ? (
+                  <Unlock size={14} />
+                ) : (
+                  <Lock size={14} />
+                )}
+                <span>{readOnlyMode ? 'Disable Read-Only Mode' : 'Enable Read-Only Mode'}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Summary Metrics Grid */}
         <div className="stats-grid">
@@ -528,7 +576,7 @@ export function AdminPortal({
       {activeTab === 'quizzes' && (
         <SharedQuizzesTab
           sharedQuizzes={sharedQuizzes}
-          onGoToGenerator={onGoToGenerator}
+          onGoToGenerator={readOnlyMode ? null : onGoToGenerator}
           onReload={loadAdminData}
           onError={setError}
           onToast={showToast}
