@@ -87,11 +87,11 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
 
   return (
     <section className="section-stack">
-      <div className="card">
-        <div className="row-between" style={{ marginBottom: '18px' }}>
+      <div className="card portal-hero-mentor">
+        <div className="row-between" style={{ marginBottom: '16px' }}>
           <div>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <span className="badge badge-blue">
+              <span className="badge badge-mentor">
                 <GraduationCap size={13} />
                 <span>Mentor Desk</span>
               </span>
@@ -105,7 +105,7 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
               <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
               <span>Refresh</span>
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => onGoToGenerator?.('')}>
+            <button type="button" className="btn btn-mentor btn-sm" onClick={() => onGoToGenerator?.('')}>
               <Plus size={15} />
               <span>Generate Repo Quiz &amp; URL</span>
             </button>

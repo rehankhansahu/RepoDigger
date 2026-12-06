@@ -250,31 +250,22 @@ export function AuthStep({
                 gap: '14px',
               }}
             >
-              <div
-                className="card-subtle"
-                style={{
-                  textAlign: 'left',
-                  padding: '18px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '14px',
-                  border: '1.5px solid var(--border-subtle)',
-                }}
-              >
+              <div className="portal-card portal-card-user">
                 <div>
                   <div
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '8px',
+                      gap: '10px',
                       color: 'var(--primary-600)',
                       fontWeight: 700,
                       fontSize: '1.02rem',
-                      marginBottom: '6px',
+                      marginBottom: '8px',
                     }}
                   >
-                    <User size={18} />
+                    <span className="portal-icon-chip portal-icon-user">
+                      <User size={17} />
+                    </span>
                     <span>User Portal</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
@@ -293,31 +284,22 @@ export function AuthStep({
                 </button>
               </div>
 
-              <div
-                className="card-subtle"
-                style={{
-                  textAlign: 'left',
-                  padding: '18px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '14px',
-                  border: '1.5px solid var(--border-subtle)',
-                }}
-              >
+              <div className="portal-card portal-card-mentor">
                 <div>
                   <div
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '8px',
+                      gap: '10px',
                       color: 'var(--success-text)',
                       fontWeight: 700,
                       fontSize: '1.02rem',
-                      marginBottom: '6px',
+                      marginBottom: '8px',
                     }}
                   >
-                    <GraduationCap size={18} />
+                    <span className="portal-icon-chip portal-icon-mentor">
+                      <GraduationCap size={17} />
+                    </span>
                     <span>Mentor Desk</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
@@ -336,31 +318,22 @@ export function AuthStep({
                 </button>
               </div>
 
-              <div
-                className="card-subtle"
-                style={{
-                  textAlign: 'left',
-                  padding: '18px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '14px',
-                  border: '1.5px solid var(--border-subtle)',
-                }}
-              >
+              <div className="portal-card portal-card-admin">
                 <div>
                   <div
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '8px',
+                      gap: '10px',
                       color: 'var(--text-primary)',
                       fontWeight: 700,
                       fontSize: '1.02rem',
-                      marginBottom: '6px',
+                      marginBottom: '8px',
                     }}
                   >
-                    <ShieldCheck size={18} />
+                    <span className="portal-icon-chip portal-icon-admin">
+                      <ShieldCheck size={17} />
+                    </span>
                     <span>Super Admin</span>
                   </div>
                   <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>

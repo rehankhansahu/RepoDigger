@@ -209,11 +209,11 @@ export function AdminPortal({
   return (
     <section className="section-stack">
       {/* Top Admin Hero & Quick Action */}
-      <div className="card">
-        <div className="row-between" style={{ marginBottom: '18px' }}>
+      <div className="card portal-hero-admin">
+        <div className="row-between" style={{ marginBottom: '16px' }}>
           <div>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <span className="badge badge-blue">
+              <span className="badge badge-admin">
                 <ShieldCheck size={13} />
                 <span>Super Admin</span>
               </span>
@@ -468,10 +468,10 @@ export function AdminPortal({
                       : 'Student Email';
                 const roleBadgeClass =
                   p.role === 'admin'
-                    ? 'badge-blue'
+                    ? 'badge-admin'
                     : isMentor
-                      ? 'badge-easy'
-                      : 'badge-neutral';
+                      ? 'badge-mentor'
+                      : 'badge-blue';
 
                 return (
                   <div key={p.id} className="review-item">
