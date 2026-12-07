@@ -63,6 +63,33 @@ function rankModelId(modelId) {
   return 200;
 }
 
+const MODEL_SESSION_PREFIX = 'repodigger_models_v1_';
+const MODEL_SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+
+function readSessionCachedModels(keySuffix) {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(`${MODEL_SESSION_PREFIX}${keySuffix}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.models) || Date.now() - Number(parsed.ts || 0) > MODEL_SESSION_TTL_MS) {
+      return null;
+    }
+    return parsed.models;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCachedModels(keySuffix, models) {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(`${MODEL_SESSION_PREFIX}${keySuffix}`, JSON.stringify({ ts: Date.now(), models }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 /**
  * Fetches active Gemini models supporting `generateContent` using the user's API key.
  */
@@ -72,8 +99,16 @@ export async function listAvailableGeminiModels(apiKey, { signal, forceRefresh =
     throw new AppError(ERROR_CODES.INVALID_GEMINI_KEY, 'Gemini API key is missing.');
   }
 
-  if (!forceRefresh && modelCache.has(cleanKey)) {
-    return modelCache.get(cleanKey);
+  const cacheSuffix = cleanKey.slice(-8);
+  if (!forceRefresh) {
+    if (modelCache.has(cleanKey)) {
+      return modelCache.get(cleanKey);
+    }
+    const sessionModels = readSessionCachedModels(cacheSuffix);
+    if (sessionModels && sessionModels.length > 0) {
+      modelCache.set(cleanKey, sessionModels);
+      return sessionModels;
+    }
   }
 
   let res;
@@ -131,6 +166,7 @@ export async function listAvailableGeminiModels(apiKey, { signal, forceRefresh =
   }
 
   modelCache.set(cleanKey, usable);
+  writeSessionCachedModels(cacheSuffix, usable);
   return usable;
 }
 
@@ -161,7 +197,7 @@ export function extractJsonText(rawText) {
   return trimmed;
 }
 
-function buildThinkingConfig(modelId, fastMode = false) {
+function buildThinkingConfig(modelId, fastMode = true) {
   const lower = (modelId || '').toLowerCase();
   if (/^gemini-(3|4)/.test(lower)) {
     return { thinkingLevel: fastMode ? 'MINIMAL' : 'LOW' };
@@ -192,14 +228,17 @@ export async function generateStructuredJson({
     throw new AppError(ERROR_CODES.INVALID_GEMINI_KEY, 'Gemini API key is required.');
   }
 
-  const candidateModels = [modelId, ...fallbackModels.map((m) => (typeof m === 'string' ? m : m.id))].filter(Boolean);
+  // Cap fallback chain to at most 1 backup model to avoid multiplying quota hits on the same API key.
+  const candidateModels = [modelId, ...fallbackModels.map((m) => (typeof m === 'string' ? m : m.id))]
+    .filter(Boolean)
+    .slice(0, 2);
 
   for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
     const activeModel = candidateModels[mIdx];
     const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(activeModel)}:generateContent`;
-    let thinkingCfg = buildThinkingConfig(activeModel, fastMode);
+    let thinkingCfg = buildThinkingConfig(activeModel, fastMode !== false);
 
-    const maxAttempts = 3;
+    const maxAttempts = 2;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (signal?.aborted) {
         throw new AppError(ERROR_CODES.ABORTED, 'Aborted');

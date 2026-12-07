@@ -1,8 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, afterEach } from 'vitest';
 import { parseGitHubRepoUrl } from '../services/githubUrl.js';
 import { evaluateTreeEntry, filterRepositoryTree } from '../services/fileFilter.js';
 import { buildProjectMap } from '../services/projectMapper.js';
-import { buildModuleChunks, getCodeSnippetQuota, validateQuizQuestions } from '../services/quizPipeline.js';
+import {
+  buildModuleChunks,
+  compactSourceForPrompt,
+  generateRepoQuiz,
+  getCodeSnippetQuota,
+  getCompactContextBudget,
+  selectRepresentativeRawFiles,
+  validateQuizQuestions,
+} from '../services/quizPipeline.js';
 import {
   appendRepoQuestionHistory,
   getRepoQuestionHistory,
@@ -259,5 +267,118 @@ describe('storage helpers', () => {
 
     appendRepoQuestionHistory('owner/repo', [{ question: 'Q1?', sourceFile: 'src/a.js' }]);
     expect(getRepoQuestionHistory('owner/repo')).toHaveLength(1);
+  });
+});
+
+describe('API token & request optimization', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
+  });
+
+  it('compacts source code and scales context budget to requested question count', () => {
+    const messy = 'const a = 1;   \r\n\r\n\r\n\r\nconst b = 2;\t \n';
+    expect(compactSourceForPrompt(messy)).toBe('const a = 1;\n\nconst b = 2;');
+
+    expect(getCompactContextBudget(3)).toBe(32_000);
+    expect(getCompactContextBudget(10)).toBe(60_000);
+    expect(getCompactContextBudget(20)).toBe(85_000);
+  });
+
+  it('selects round-robin representative files across modules and respects avoidPaths', () => {
+    const files = [
+      { path: 'src/auth/login.js', moduleKey: 'src/auth', category: 'source', content: 'x'.repeat(2000) },
+      { path: 'src/auth/guard.js', moduleKey: 'src/auth', category: 'source', content: 'y'.repeat(2000) },
+      { path: 'src/api/routes.js', moduleKey: 'src/api', category: 'source', content: 'z'.repeat(12000) },
+    ];
+    const picked = selectRepresentativeRawFiles(files, 12_000, new Set(['src/auth/login.js']));
+    const paths = picked.map((f) => f.path);
+
+    expect(paths).toContain('src/auth/guard.js');
+    expect(paths).toContain('src/api/routes.js');
+    expect(paths.indexOf('src/auth/guard.js')).toBeLessThan(paths.indexOf('src/auth/login.js'));
+  });
+
+  it('uses a single generateContent call + session model cache across consecutive quizzes', async () => {
+    const mockFetch = vi.fn(async (url) => {
+      if (String(url).includes('/models?')) {
+        // Not matched when URL has no query string
+      }
+      if (String(url).endsWith('/models')) {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [
+              {
+                name: 'models/gemini-2.5-flash',
+                displayName: 'Gemini 2.5 Flash',
+                supportedGenerationMethods: ['generateContent'],
+                inputTokenLimit: 1_000_000,
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      questions: [
+                        {
+                          difficulty: 'Easy',
+                          question: 'What does login() return in src/auth.js?',
+                          codeSnippet: '',
+                          options: { A: 'true', B: 'false', C: 'null', D: '0' },
+                          correctAnswer: 'A',
+                          explanation: 'login returns true.',
+                          sourceFile: 'src/auth.js',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    });
+
+    vi.stubGlobal('fetch', mockFetch);
+
+    const projectMap = buildProjectMap({
+      repoInfo: { fullName: 'demo/opt', branch: 'main', description: 'Opt' },
+      files: [
+        { path: 'src/auth.js', category: 'source', language: 'JavaScript', content: 'export function login() { return true; }' },
+        { path: 'src/api.js', category: 'source', language: 'JavaScript', content: 'export const v = 1;' },
+      ],
+      excludedStats: { totalSkipped: 0 },
+    });
+
+    const uniqueKey = `AIzaOptTestKey_${Date.now()}`;
+    const res1 = await generateRepoQuiz({
+      apiKey: uniqueKey,
+      projectMap,
+      counts: { Easy: 1, Medium: 0, Hard: 0 },
+      language: 'en',
+    });
+    expect(res1.questions).toHaveLength(1);
+    expect(res1.strategy).toBe('direct');
+    // 1 GET /models + 1 POST :generateContent
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    // Second quiz with same key reuses cached models and makes ONLY 1 generateContent call
+    await generateRepoQuiz({
+      apiKey: uniqueKey,
+      projectMap,
+      counts: { Easy: 1, Medium: 0, Hard: 0 },
+      language: 'en',
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
   });
 });

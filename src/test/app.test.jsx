@@ -562,7 +562,8 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Attempts & Cheating Alerts/i }));
-    fireEvent.click(screen.getByRole('button', { name: /View Questions & Answers/i }));
+    const viewBtn = await screen.findByRole('button', { name: /View Questions & Answers/i });
+    fireEvent.click(viewBtn);
 
     expect(screen.getByText(/How does middleware validate tokens\?/i)).toBeInTheDocument();
     expect(screen.getByText(/jwt\.verify/i)).toBeInTheDocument();

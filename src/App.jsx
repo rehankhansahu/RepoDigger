@@ -629,7 +629,10 @@ export function App() {
       });
 
       setProgress((prev) => ({ ...prev, stage: 'filtering' }));
-      const filtered = filterRepositoryTree(rawTree);
+      const desiredCounts = getDesiredCounts();
+      const totalWanted = desiredCounts.Easy + desiredCounts.Medium + desiredCounts.Hard;
+      const adaptiveMaxFiles = Math.min(45, Math.max(18, totalWanted * 3));
+      const filtered = filterRepositoryTree(rawTree, adaptiveMaxFiles);
       if (filtered.selectedFiles.length === 0) {
         throw new AppError(ERROR_CODES.EMPTY_REPO, 'No readable code/config/doc files found.');
       }

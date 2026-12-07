@@ -1,10 +1,10 @@
 import { AppError, ERROR_CODES } from '../utils/errors.js';
 import { generateStructuredJson, resolveGeminiModels } from './geminiApi.js';
 
-const CHUNK_CHAR_LIMIT = 150_000;
-const REDUCE_RAW_BUDGET = 180_000;
-const MAX_SINGLE_FILE_PROMPT_CHARS = 18_000;
-const MAX_GENERATION_ATTEMPTS = 3;
+const CHUNK_CHAR_LIMIT = 90_000;
+const REDUCE_RAW_BUDGET = 45_000;
+const MAX_SINGLE_FILE_PROMPT_CHARS = 5_500;
+const MAX_GENERATION_ATTEMPTS = 2;
 
 const NON_ROMAN_SCRIPT_RE = /[\u0900-\u097F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
 
@@ -97,13 +97,37 @@ function shuffleArray(items) {
   return copy;
 }
 
+/**
+ * Strips redundant blank lines and trailing spaces to cut prompt tokens without altering code logic.
+ */
+export function compactSourceForPrompt(content) {
+  return (content || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Computes a tight character budget scaled to requested question count so small quizzes don't burn massive TPM.
+ */
+export function getCompactContextBudget(totalWanted, inputTokenLimit = 1_000_000) {
+  const scaledBudget = Math.min(85_000, Math.max(32_000, (Number(totalWanted) || 3) * 6_000));
+  const modelCap = Math.floor((inputTokenLimit || 1_000_000) * 0.35 * 3.4);
+  return Math.min(scaledBudget, modelCap);
+}
+
 function formatSingleFileContent(content, totalFilesCount) {
-  if (totalFilesCount <= 12 || content.length <= MAX_SINGLE_FILE_PROMPT_CHARS) {
-    return content;
+  const compacted = compactSourceForPrompt(content);
+  const perFileCap = totalFilesCount <= 6 ? 8_500 : MAX_SINGLE_FILE_PROMPT_CHARS;
+  if (compacted.length <= perFileCap) {
+    return compacted;
   }
-  const head = content.slice(0, 11_000);
-  const tail = content.slice(-4_000);
-  return `${head}\n\n/* ... truncated middle of large file for speed ... */\n\n${tail}`;
+  const headLen = Math.floor(perFileCap * 0.68);
+  const tailLen = Math.floor(perFileCap * 0.25);
+  const head = compacted.slice(0, headLen);
+  const tail = compacted.slice(-tailLen);
+  return `${head}\n/* ... truncated middle for token efficiency ... */\n${tail}`;
 }
 
 function formatFilesPayload(files) {
@@ -111,7 +135,7 @@ function formatFilesPayload(files) {
   return files
     .map(
       (f) =>
-        `=== FILE: ${f.path} (${f.category}, ${f.language}) ===\n${formatSingleFileContent(f.content, count)}\n=== END FILE ===`
+        `--- ${f.path} (${f.category}, ${f.language}) ---\n${formatSingleFileContent(f.content, count)}\n---`
     )
     .join('\n\n');
 }
@@ -452,16 +476,19 @@ function buildSystemInstruction(language) {
   ].join('\n\n');
 }
 
-function selectRepresentativeRawFiles(files, charBudget) {
+export function selectRepresentativeRawFiles(files, charBudget, avoidPaths = new Set()) {
   const scored = [...files].sort((a, b) => {
     const score = (f) => {
       const name = (f.path.split('/').pop() || '').toLowerCase();
-      if (/^readme/i.test(name)) return 10;
-      if (f.category === 'source') return 90;
-      if (f.category === 'manifest') return 85;
-      if (f.category === 'config') return 75;
-      if (f.category === 'test') return 70;
-      return 40;
+      let base = 40;
+      if (/^readme/i.test(name)) base = 10;
+      else if (f.category === 'source') base = 90;
+      else if (f.category === 'manifest') base = 85;
+      else if (f.category === 'config') base = 75;
+      else if (f.category === 'test') base = 70;
+      // Slightly prefer untouched files when generating fresh/retry questions
+      if (avoidPaths.has(f.path)) base -= 15;
+      return base;
     };
     return score(b) - score(a);
   });
@@ -484,10 +511,10 @@ function selectRepresentativeRawFiles(files, charBudget) {
     for (const list of modLists) {
       if (round < list.length) {
         const f = list[round];
-        const needed = f.content.length + 120;
-        if (usedChars + needed <= charBudget) {
+        const compactLen = Math.min(compactSourceForPrompt(f.content).length, MAX_SINGLE_FILE_PROMPT_CHARS) + 90;
+        if (usedChars + compactLen <= charBudget || chosen.length === 0) {
           chosen.push(f);
-          usedChars += needed;
+          usedChars += compactLen;
         }
         added = true;
       }
@@ -517,27 +544,43 @@ export async function generateRepoQuiz({
 }) {
   const { primary, fallbacks } = await resolveGeminiModels(apiKey, preferredModel, { signal });
   const inputLimit = primary.inputTokenLimit || 1_000_000;
-  // ~3.4 chars/token; keep single-pass direct context snappy while staying comfortably inside window
-  const directCharBudget = Math.min(Math.floor(inputLimit * 0.45 * 3.4), 450_000);
 
-  const useMapReduce = projectMap.totalChars > directCharBudget;
+  let remaining = {
+    Easy: counts.Easy || 0,
+    Medium: counts.Medium || 0,
+    Hard: counts.Hard || 0,
+  };
+  const totalWanted = remaining.Easy + remaining.Medium + remaining.Hard;
+  const compactCharBudget = getCompactContextBudget(totalWanted, inputLimit);
+
+  // Use single-pass representative coverage for almost all repos (1 Gemini call instead of 4-10 chunk calls).
+  // Only fall back to bounded map-reduce on very large codebases paired with large custom quizzes.
+  const useMapReduce = projectMap.totalChars > 260_000 && totalWanted >= 12;
   const strategy = useMapReduce ? 'map-reduce' : 'direct';
   onStageChange?.({ stage: 'strategy', strategy, modelId: primary.id });
+
+  const previousFileRefs = new Set(
+    (previousQuestions || [])
+      .map((q) => (q?.sourceFile || '').split(' ')[0].trim())
+      .filter(Boolean)
+  );
 
   let contextPayload = '';
 
   if (!useMapReduce) {
-    // Shuffle file ordering on each generation so repeated quizzes explore different files/angles
-    const shuffledFiles = shuffleArray(projectMap.files);
+    const selectedRaw =
+      projectMap.totalChars <= compactCharBudget
+        ? shuffleArray(projectMap.files)
+        : selectRepresentativeRawFiles(projectMap.files, compactCharBudget, previousFileRefs);
     contextPayload = [
       '=== PROJECT MAP ===',
       projectMap.summaryText,
       '',
-      '=== FULL REPOSITORY FILES ===',
-      formatFilesPayload(shuffledFiles),
+      '=== REPOSITORY FILES ===',
+      formatFilesPayload(selectedRaw),
     ].join('\n');
   } else {
-    const chunks = buildModuleChunks(projectMap.files, CHUNK_CHAR_LIMIT);
+    const chunks = buildModuleChunks(projectMap.files, CHUNK_CHAR_LIMIT).slice(0, 3);
     onStageChange?.({
       stage: 'summarizing',
       chunksDone: 0,
@@ -556,12 +599,8 @@ export async function generateRepoQuiz({
         const chunk = chunks[idx];
 
         const mapPrompt = [
-          `Repository: ${projectMap.repoInfo.fullName} (branch: ${projectMap.repoInfo.branch})`,
-          `Modules in this chunk: ${chunk.modules.join(', ')}`,
-          '',
-          'Analyze EVERY file below thoroughly. Extract exact file paths, symbol names (functions/classes/exports), configuration keys, dependencies, control flows, edge cases, and cross-file interactions strictly observed in this chunk.',
-          'Do not guess or invent anything outside these files.',
-          '',
+          `Repo: ${projectMap.repoInfo.fullName} (${projectMap.repoInfo.branch}) | Modules: ${chunk.modules.join(', ')}`,
+          'Extract concise factual file paths, key symbols, flows, configs, and edge cases strictly observed below.',
           formatFilesPayload(chunk.files),
         ].join('\n');
 
@@ -570,7 +609,7 @@ export async function generateRepoQuiz({
           modelId: primary.id,
           fallbackModels: fallbacks,
           systemInstruction:
-            'You are a senior code analyst producing faithful, factual module summaries from source code for downstream quiz generation.',
+            'Produce concise, factual module summaries strictly from the supplied source code.',
           prompt: mapPrompt,
           responseSchema: CHUNK_SUMMARY_SCHEMA,
           temperature: 0.2,
@@ -593,19 +632,19 @@ export async function generateRepoQuiz({
     };
 
     await Promise.all(
-      Array.from({ length: Math.min(4, Math.max(1, chunks.length)) }, () => mapWorker())
+      Array.from({ length: Math.min(3, Math.max(1, chunks.length)) }, () => mapWorker())
     );
 
-    const rawRepresentative = selectRepresentativeRawFiles(projectMap.files, REDUCE_RAW_BUDGET);
+    const rawRepresentative = selectRepresentativeRawFiles(projectMap.files, REDUCE_RAW_BUDGET, previousFileRefs);
 
     contextPayload = [
       '=== PROJECT MAP ===',
       projectMap.summaryText,
       '',
-      '=== FULL REPOSITORY CHUNK SUMMARIES (ALL MODULES) ===',
-      JSON.stringify(chunkSummaries, null, 2),
+      '=== MODULE SUMMARIES ===',
+      JSON.stringify(chunkSummaries),
       '',
-      '=== REPRESENTATIVE RAW SOURCE FILES ACROSS MODULES ===',
+      '=== REPRESENTATIVE FILES ===',
       formatFilesPayload(rawRepresentative),
     ].join('\n');
   }
@@ -613,12 +652,6 @@ export async function generateRepoQuiz({
   const coveragePlan = buildCoveragePlan(projectMap, counts);
   const systemInstruction = buildSystemInstruction(language);
 
-  let remaining = {
-    Easy: counts.Easy || 0,
-    Medium: counts.Medium || 0,
-    Hard: counts.Hard || 0,
-  };
-  const totalWanted = remaining.Easy + remaining.Medium + remaining.Hard;
   const snippetQuota = getCodeSnippetQuota(totalWanted);
   const accepted = [];
 
@@ -635,37 +668,53 @@ export async function generateRepoQuiz({
     const remainingSnippetQuota = Math.max(0, snippetQuota - acceptedSnippets);
 
     const alreadyQuestions = accepted.map((q) => `- [${q.difficulty}] ${q.question} (${q.sourceFile})`);
-    const priorRepoQuestions = previousQuestions.map(
-      (q) => `- ${q.question}${q.sourceFile ? ` (${q.sourceFile})` : ''}`
-    );
+    const priorRepoQuestions = previousQuestions
+      .slice(-20)
+      .map((q) => `- ${q.question}${q.sourceFile ? ` (${q.sourceFile})` : ''}`);
 
     const shuffledTargets = shuffleArray(coveragePlan.moduleTargets);
     const distributionText = shuffledTargets
       .map((m) => `${m.module}: ~${m.count} question(s)`)
       .join(', ');
 
+    // On retry attempt 2, send only project map + compact fresh slice instead of re-sending full codebase
+    let attemptContext = contextPayload;
+    if (attempt > 1) {
+      const usedNow = new Set([
+        ...previousFileRefs,
+        ...accepted.map((q) => (q.sourceFile || '').split(' ')[0].trim()).filter(Boolean),
+      ]);
+      const retrySlice = selectRepresentativeRawFiles(
+        projectMap.files,
+        Math.floor(compactCharBudget * 0.55),
+        usedNow
+      );
+      attemptContext = [
+        '=== PROJECT MAP ===',
+        projectMap.summaryText,
+        '',
+        '=== FRESH REPOSITORY FILES ===',
+        formatFilesPayload(retrySlice),
+      ].join('\n');
+    }
+
     const userPrompt = [
-      `Generate EXACTLY ${totalRemaining} brand-new multiple-choice questions for repository "${projectMap.repoInfo.fullName}" (session variation seed: ${Date.now()}-${Math.floor(Math.random() * 10000)}).`,
-      `REQUIRED EXACT DIFFICULTY COUNTS FOR THIS RESPONSE:`,
-      `- Easy: ${remaining.Easy}`,
-      `- Medium: ${remaining.Medium}`,
-      `- Hard: ${remaining.Hard}`,
-      `Total questions in JSON array MUST equal ${totalRemaining}.`,
-      '',
-      `CODE SNIPPET QUOTA: Include a non-empty \`codeSnippet\` (2-10 real lines) on ONLY ${remainingSnippetQuota} of these ${totalRemaining} question(s). For the other ${Math.max(0, totalRemaining - remainingSnippetQuota)} question(s), set \`codeSnippet\` to "" and ask clear project-grounded questions without a code block.`,
-      `PROJECT-WIDE COVERAGE TARGETS (spread across modules, code, configs, tests, architecture): ${distributionText}.`,
+      `Generate EXACTLY ${totalRemaining} brand-new multiple-choice questions for repository "${projectMap.repoInfo.fullName}" (seed: ${Date.now()}-${Math.floor(Math.random() * 10000)}).`,
+      `REQUIRED DIFFICULTY COUNTS: Easy=${remaining.Easy}, Medium=${remaining.Medium}, Hard=${remaining.Hard} (Total=${totalRemaining}).`,
+      `CODE SNIPPET QUOTA: Non-empty \`codeSnippet\` (2-10 lines) on ONLY ${remainingSnippetQuota} of ${totalRemaining} question(s); set \`codeSnippet\` to "" for the rest.`,
+      `COVERAGE TARGETS: ${distributionText}.`,
       coveragePlan.nonReadmeCount >= 2
         ? 'IMPORTANT: Base questions on source code, configs, tests, and manifests — NEVER rely only on README.md.'
         : '',
       priorRepoQuestions.length > 0
-        ? `PREVIOUSLY ASKED QUESTIONS ON THIS REPO — DO NOT REPEAT OR PARAPHRASE THESE; PICK DIFFERENT FILES, FUNCTIONS & TOPICS:\n${priorRepoQuestions.join('\n')}`
+        ? `PREVIOUS QUESTIONS — DO NOT REPEAT OR PARAPHRASE:\n${priorRepoQuestions.join('\n')}`
         : '',
       alreadyQuestions.length > 0
         ? `ALREADY GENERATED IN THIS QUIZ — DO NOT REPEAT:\n${alreadyQuestions.join('\n')}`
         : '',
       '',
       'REPOSITORY DATA:',
-      contextPayload,
+      attemptContext,
     ]
       .filter(Boolean)
       .join('\n');
@@ -677,7 +726,8 @@ export async function generateRepoQuiz({
       systemInstruction,
       prompt: userPrompt,
       responseSchema: QUIZ_RESPONSE_SCHEMA,
-      temperature: attempt === 1 ? (previousQuestions.length > 0 ? 0.65 : 0.45) : 0.7,
+      temperature: attempt === 1 ? (previousQuestions.length > 0 ? 0.6 : 0.4) : 0.7,
+      fastMode: true,
       signal,
     });
 
