@@ -3,17 +3,18 @@ import { recordGeminiRequest } from '../utils/apiStats.js';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
-// Preferred fast text/coding models in priority order when Auto is selected.
-// We always verify active models dynamically via GET /v1beta/models so deprecated IDs are avoided.
+// Prioritize high-RPD, ultra-low-cost Flash-Lite models first so one API key generates many more quizzes.
 const PREFERRED_MODEL_ORDER = [
+  'gemini-2.5-flash-lite',
   'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-2.0-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3-flash',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
-  'gemini-3.1-flash-lite',
   'gemini-4-hydrogen',
   'gemini-4-neon',
-  'gemini-3-flash',
-  'gemini-2.5-flash',
   'gemini-2.0-flash',
   'gemini-4-argon',
   'gemini-4-carbon',
@@ -57,22 +58,25 @@ function rankModelId(modelId) {
   const lower = modelId.toLowerCase();
   const idx = PREFERRED_MODEL_ORDER.findIndex((p) => lower === p || lower.startsWith(p));
   if (idx !== -1) return idx;
+  if (lower.includes('flash-lite')) return 90;
   if (lower.includes('flash')) return 100;
   if (lower.includes('hydrogen') || lower.includes('neon')) return 110;
   if (lower.includes('pro')) return 130;
   return 200;
 }
 
-const MODEL_SESSION_PREFIX = 'repodigger_models_v1_';
-const MODEL_SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+const MODEL_CACHE_PREFIX = 'repodigger_models_v2_';
+const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-function readSessionCachedModels(keySuffix) {
+function readCachedModels(keySuffix) {
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return null;
-    const raw = window.sessionStorage.getItem(`${MODEL_SESSION_PREFIX}${keySuffix}`);
+    if (typeof window === 'undefined') return null;
+    const raw =
+      window.localStorage?.getItem(`${MODEL_CACHE_PREFIX}${keySuffix}`) ||
+      window.sessionStorage?.getItem(`${MODEL_CACHE_PREFIX}${keySuffix}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.models) || Date.now() - Number(parsed.ts || 0) > MODEL_SESSION_TTL_MS) {
+    if (!parsed || !Array.isArray(parsed.models) || Date.now() - Number(parsed.ts || 0) > MODEL_CACHE_TTL_MS) {
       return null;
     }
     return parsed.models;
@@ -81,10 +85,12 @@ function readSessionCachedModels(keySuffix) {
   }
 }
 
-function writeSessionCachedModels(keySuffix, models) {
+function writeCachedModels(keySuffix, models) {
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    window.sessionStorage.setItem(`${MODEL_SESSION_PREFIX}${keySuffix}`, JSON.stringify({ ts: Date.now(), models }));
+    if (typeof window === 'undefined') return;
+    const serialized = JSON.stringify({ ts: Date.now(), models });
+    window.localStorage?.setItem(`${MODEL_CACHE_PREFIX}${keySuffix}`, serialized);
+    window.sessionStorage?.setItem(`${MODEL_CACHE_PREFIX}${keySuffix}`, serialized);
   } catch {
     // Ignore storage quota errors
   }
@@ -104,10 +110,10 @@ export async function listAvailableGeminiModels(apiKey, { signal, forceRefresh =
     if (modelCache.has(cleanKey)) {
       return modelCache.get(cleanKey);
     }
-    const sessionModels = readSessionCachedModels(cacheSuffix);
-    if (sessionModels && sessionModels.length > 0) {
-      modelCache.set(cleanKey, sessionModels);
-      return sessionModels;
+    const cachedModels = readCachedModels(cacheSuffix);
+    if (cachedModels && cachedModels.length > 0) {
+      modelCache.set(cleanKey, cachedModels);
+      return cachedModels;
     }
   }
 
@@ -166,7 +172,7 @@ export async function listAvailableGeminiModels(apiKey, { signal, forceRefresh =
   }
 
   modelCache.set(cleanKey, usable);
-  writeSessionCachedModels(cacheSuffix, usable);
+  writeCachedModels(cacheSuffix, usable);
   return usable;
 }
 
@@ -221,6 +227,7 @@ export async function generateStructuredJson({
   responseSchema,
   temperature = 0.3,
   fastMode = false,
+  maxOutputTokens = 0,
   signal,
 }) {
   const cleanKey = (apiKey || '').trim();
@@ -249,6 +256,9 @@ export async function generateStructuredJson({
         responseMimeType: 'application/json',
         responseSchema,
       };
+      if (maxOutputTokens > 0) {
+        generationConfig.maxOutputTokens = maxOutputTokens;
+      }
       if (thinkingCfg) {
         generationConfig.thinkingConfig = thinkingCfg;
       }

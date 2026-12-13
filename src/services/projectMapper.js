@@ -185,6 +185,154 @@ function parseDependencies(files) {
   return deps;
 }
 
+/**
+ * Extracts high-signal logic lines from a single file locally in the browser
+ * (zero Gemini tokens) by stripping comments, blank lines, CSS/SVG/markup noise,
+ * and prioritizing signatures, routes, exports, state, conditionals, errors, and configs.
+ */
+export function extractKeyLogicLines(file, maxChars = 520) {
+  const raw = (file?.content || '').replace(/\r\n/g, '\n');
+  if (!raw.trim()) return '';
+
+  const name = (file.path.split('/').pop() || '').toLowerCase();
+
+  // Compact manifests & JSON configs by extracting top-level keys/scripts/deps cleanly
+  if (file.category === 'manifest' || name.endsWith('.json')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const parts = [];
+        for (const [k, v] of Object.entries(parsed).slice(0, 12)) {
+          if (v && typeof v === 'object' && !Array.isArray(v)) {
+            parts.push(`${k}:[${Object.keys(v).slice(0, 10).join(',')}]`);
+          } else if (Array.isArray(v)) {
+            parts.push(`${k}:(${v.slice(0, 6).join(',')})`);
+          } else {
+            parts.push(`${k}=${String(v).slice(0, 40)}`);
+          }
+        }
+        return parts.join('; ').slice(0, maxChars);
+      }
+    } catch {
+      // Fall through to line extraction
+    }
+  }
+
+  // Strip block comments and HTML comments before line-level filtering
+  const noBlocks = raw
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/<!--[\s\S]*?-->/g, '');
+
+  const highSignalRe =
+    /\b(export|function|async\s+function|class|interface|type\s+\w+|const\s+\w+\s*=|def\s+|func\s+|fn\s+|pub\s+|route|router\.|app\.(get|post|put|delete|use)|fetch\(|throw\s+new|catch\s*\(|return\b|useState|useEffect|useCallback|CREATE\s+TABLE|CREATE\s+POLICY|ALTER\s+TABLE|process\.env|import\.meta\.env|if\s*\(|switch\s*\()/i;
+  const noiseRe =
+    /^(import\s|from\s+['"]|<\/?(div|span|svg|path|circle|rect|line|polyline|section|header|footer|main|p|h[1-6]|ul|li|button|label|input|form|br)\b|\s*className=|\s*style=\{\{|\s*@apply|\s*[{}()[\],;]+$)/i;
+
+  const lines = noBlocks
+    .split('\n')
+    .map((l) => l.replace(/\/\/.*$/, '').replace(/\s+/g, ' ').trim())
+    .filter((l) => l.length >= 6 && l.length <= 160)
+    .filter((l) => !l.startsWith('#!') && !noiseRe.test(l));
+
+  const prioritized = [];
+  const fallback = [];
+  for (const line of lines) {
+    // Strip verbose Tailwind/CSS className strings inside JSX logic lines
+    const cleanLine = line.replace(/className="[^"]{30,}"/g, 'className="..."');
+    if (highSignalRe.test(cleanLine)) {
+      prioritized.push(cleanLine);
+    } else if (fallback.length < 6 && !cleanLine.startsWith('<')) {
+      fallback.push(cleanLine);
+    }
+  }
+
+  const chosen = (prioritized.length >= 3 ? prioritized : [...prioritized, ...fallback]);
+  const out = [];
+  let used = 0;
+  for (const line of chosen) {
+    const addition = (out.length ? 3 : 0) + line.length;
+    if (used + addition > maxChars) break;
+    out.push(line);
+    used += addition;
+  }
+  return out.join(' | ');
+}
+
+/**
+ * Builds an ultra-compact local code digest covering architecture + per-file logic
+ * within `charBudget` characters so Gemini needs minimal tokens per quiz.
+ */
+export function buildCompactDigestText(projectMap, { charBudget = 10_000, avoidPaths = new Set() } = {}) {
+  const files = projectMap?.files || [];
+  const headerLines = [
+    `Repo: ${projectMap.repoInfo.fullName} (${projectMap.repoInfo.branch})${projectMap.repoInfo.description ? ` — ${projectMap.repoInfo.description.slice(0, 120)}` : ''}`,
+    `Stack: ${(projectMap.languages || []).slice(0, 5).map((l) => `${l.language}(${l.files})`).join(', ')} | Entry: ${(projectMap.entryPoints || []).slice(0, 4).join(', ') || 'auto'}`,
+  ];
+
+  if (projectMap.dependencies?.length) {
+    const depStr = projectMap.dependencies
+      .slice(0, 3)
+      .map((d) => `${d.manifest}:[${[...(d.dependencies || []), ...(d.scripts || [])].slice(0, 12).join(',')}]`)
+      .join(' ; ');
+    headerLines.push(`Deps/Scripts: ${depStr}`);
+  }
+
+  if (projectMap.connections?.length) {
+    const edgeStr = projectMap.connections
+      .slice(0, 18)
+      .map((e) => `${e.from}->${e.to}`)
+      .join(', ');
+    headerLines.push(`Links: ${edgeStr}`);
+  }
+
+  const header = headerLines.join('\n');
+  const sorted = [...files].sort((a, b) => {
+    const rank = (f) => {
+      const isReadme = /^readme/i.test(f.path.split('/').pop() || '');
+      let s = isReadme ? 10 : f.category === 'source' ? 90 : f.category === 'manifest' ? 85 : f.category === 'config' ? 80 : f.category === 'test' ? 75 : 40;
+      if (avoidPaths.has(f.path)) s -= 20;
+      return s;
+    };
+    return rank(b) - rank(a);
+  });
+
+  // Round-robin by module so every part of the codebase is digested
+  const byMod = new Map();
+  for (const f of sorted) {
+    const k = f.moduleKey || 'root';
+    if (!byMod.has(k)) byMod.set(k, []);
+    byMod.get(k).push(f);
+  }
+  const ordered = [];
+  const lists = Array.from(byMod.values());
+  let round = 0;
+  while (ordered.length < sorted.length) {
+    let pushed = false;
+    for (const list of lists) {
+      if (round < list.length) {
+        ordered.push(list[round]);
+        pushed = true;
+      }
+    }
+    if (!pushed) break;
+    round++;
+  }
+
+  const entries = [];
+  let used = header.length + 2;
+  for (const f of ordered) {
+    const sym = f.symbols?.length ? ` sym:[${f.symbols.slice(0, 8).join(',')}]` : '';
+    const imp = f.imports?.length ? ` imp:[${f.imports.slice(0, 5).join(',')}]` : '';
+    const logic = f.digest || extractKeyLogicLines(f, 380);
+    const line = `• ${f.path} (${f.category}/${f.language})${sym}${imp}${logic ? `\n  ${logic}` : ''}`;
+    if (used + line.length + 1 > charBudget && entries.length >= 3) break;
+    entries.push(line);
+    used += line.length + 1;
+  }
+
+  return `${header}\n\nFILES DIGEST (${entries.length}/${files.length} files):\n${entries.join('\n')}`;
+}
+
 function buildFolderTreeString(paths) {
   const root = {};
   for (const p of paths) {
@@ -277,11 +425,13 @@ export function buildProjectMap({ repoInfo, files, excludedStats }) {
     if (!moduleGroups.has(moduleKey)) {
       moduleGroups.set(moduleKey, []);
     }
+    const digest = extractKeyLogicLines(file, 450);
     const enriched = {
       ...file,
       moduleKey,
       symbols,
       imports,
+      digest,
     };
     moduleGroups.get(moduleKey).push(enriched);
     enrichedFiles.push(enriched);

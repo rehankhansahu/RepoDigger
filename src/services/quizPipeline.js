@@ -1,9 +1,9 @@
 import { AppError, ERROR_CODES } from '../utils/errors.js';
 import { generateStructuredJson, resolveGeminiModels } from './geminiApi.js';
+import { buildCompactDigestText } from './projectMapper.js';
 
 const CHUNK_CHAR_LIMIT = 90_000;
-const REDUCE_RAW_BUDGET = 45_000;
-const MAX_SINGLE_FILE_PROMPT_CHARS = 5_500;
+const MAX_SINGLE_FILE_PROMPT_CHARS = 1_100;
 const MAX_GENERATION_ATTEMPTS = 2;
 
 const NON_ROMAN_SCRIPT_RE = /[\u0900-\u097F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
@@ -59,29 +59,6 @@ export const QUIZ_RESPONSE_SCHEMA = {
   required: ['questions'],
 };
 
-const CHUNK_SUMMARY_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    moduleOverview: { type: 'STRING' },
-    files: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          path: { type: 'STRING' },
-          purpose: { type: 'STRING' },
-          keySymbols: { type: 'ARRAY', items: { type: 'STRING' } },
-          configOrDeps: { type: 'STRING' },
-          logicAndEdgeCases: { type: 'STRING' },
-        },
-        required: ['path', 'purpose', 'keySymbols', 'logicAndEdgeCases'],
-      },
-    },
-    crossFileFlows: { type: 'ARRAY', items: { type: 'STRING' } },
-  },
-  required: ['moduleOverview', 'files', 'crossFileFlows'],
-};
-
 export function getCodeSnippetQuota(totalQuestions) {
   if (totalQuestions <= 0) return 0;
   if (totalQuestions <= 5) return 1;
@@ -109,35 +86,36 @@ export function compactSourceForPrompt(content) {
 }
 
 /**
- * Computes a tight character budget scaled to requested question count so small quizzes don't burn massive TPM.
+ * Computes an ultra-compact character budget scaled to question count (~2k-5.8k input tokens total)
+ * since the browser locally reads and digests the repository upfront.
  */
 export function getCompactContextBudget(totalWanted, inputTokenLimit = 1_000_000) {
-  const scaledBudget = Math.min(85_000, Math.max(32_000, (Number(totalWanted) || 3) * 6_000));
-  const modelCap = Math.floor((inputTokenLimit || 1_000_000) * 0.35 * 3.4);
+  const scaledBudget = Math.min(20_000, Math.max(7_500, (Number(totalWanted) || 3) * 1_600));
+  const modelCap = Math.floor((inputTokenLimit || 1_000_000) * 0.25 * 3.4);
   return Math.min(scaledBudget, modelCap);
 }
 
-function formatSingleFileContent(content, totalFilesCount) {
+function formatSingleFileContent(content, totalFilesCount, explicitCap = 0) {
   const compacted = compactSourceForPrompt(content);
-  const perFileCap = totalFilesCount <= 6 ? 8_500 : MAX_SINGLE_FILE_PROMPT_CHARS;
+  const perFileCap = explicitCap || (totalFilesCount <= 3 ? 2_200 : MAX_SINGLE_FILE_PROMPT_CHARS);
   if (compacted.length <= perFileCap) {
     return compacted;
   }
-  const headLen = Math.floor(perFileCap * 0.68);
-  const tailLen = Math.floor(perFileCap * 0.25);
+  const headLen = Math.floor(perFileCap * 0.72);
+  const tailLen = Math.floor(perFileCap * 0.22);
   const head = compacted.slice(0, headLen);
   const tail = compacted.slice(-tailLen);
-  return `${head}\n/* ... truncated middle for token efficiency ... */\n${tail}`;
+  return `${head}\n/* ... */\n${tail}`;
 }
 
-function formatFilesPayload(files) {
+function formatFilesPayload(files, explicitCap = 0) {
   const count = files.length;
   return files
     .map(
       (f) =>
-        `--- ${f.path} (${f.category}, ${f.language}) ---\n${formatSingleFileContent(f.content, count)}\n---`
+        `--- ${f.path} (${f.category}, ${f.language}) ---\n${formatSingleFileContent(f.content, count, explicitCap)}\n---`
     )
-    .join('\n\n');
+    .join('\n');
 }
 
 /**
@@ -439,41 +417,18 @@ export function validateQuizQuestions({
 
 function buildLanguageInstruction(language) {
   if (language === 'hinglish') {
-    return [
-      'LANGUAGE: Roman Urdu (casual Roman-script Urdu mixed with English, the way a developer naturally chats).',
-      'Examples of natural Roman Urdu tone: "Is function me kon sa parameter required hai?", "Ye code run krne par kya output aaye ga?", "Is module ka main kaam kya hai?".',
-      'STRICT SCRIPT RULE: Use ONLY Roman script (A-Z, a-z). NEVER use Urdu/Arabic script or Devanagari script.',
-      'KEEP ORIGINAL IDENTIFIERS: Keep all technical terms, file paths, function names, class names, variable names, CLI commands, and config keys in their exact original English code form.',
-      'Apply Roman Urdu to question text, all 4 options (A-D), and the explanation.',
-    ].join('\n');
+    return 'LANGUAGE: Natural Roman Urdu (Roman script A-Z/a-z ONLY — NEVER Urdu/Arabic or Devanagari script). Keep code paths, symbols, commands in exact English; write questions, options (A-D), and concise 1-2 sentence explanations in Roman Urdu.';
   }
-
-  return [
-    'LANGUAGE: Clear, precise technical English for question text, all 4 options (A-D), and explanation.',
-    'Keep all file paths, function names, class names, variable names, and config keys in their exact original code form.',
-  ].join('\n');
+  return 'LANGUAGE: Concise technical English for questions, options (A-D), and brief 1-2 sentence explanations. Keep code paths/symbols exact.';
 }
 
 function buildSystemInstruction(language) {
   return [
-    'You are a senior software engineer designing an accurate, code-grounded multiple-choice quiz strictly from the provided GitHub repository contents.',
-    'GROUNDING RULES:',
-    '1. Every single question, option, correctAnswer, and explanation MUST come strictly from the repository source code, configs, tests, scripts, manifests, or docs provided.',
-    '2. NEVER invent files, functions, classes, endpoints, configs, or behaviors that do not exist in the provided repository.',
-    '3. NEVER generate questions from general programming knowledge or from the README alone. Spread questions across real source code, configs, manifests, tests, and modules.',
-    '4. Avoid clustering multiple questions on a single file unless the repository only has a few files.',
-    '5. Every question MUST include a valid `sourceFile` from the repository (plus function/class name when relevant, e.g. `src/api/client.js (fetchWithRetry)`).',
-    '6. QUESTION STYLE, CODE SNIPPETS & QUALITY:',
-    '   - Ask meaningful, practical software-engineering questions grounded in this project — combining real project context with conceptual understanding (e.g., WHY something is configured/coded a certain way, what files should not be uploaded to GitHub and why, how a pattern/hook/middleware behaves, what output or edge case occurs).',
-    '   - AVOID trivial rote lookup questions (e.g. "Which exact string is written on line X?", "Which version number is in package.json?", "Which folder name is listed in .gitignore?") or language syntax trivia. Instead frame practical questions around purpose, developer workflow, behavior, and engineering reasoning grounded in the repo.',
-    '   - CODE SNIPPET BUDGET: Keep code-snippet questions focused and selective! Include a real 2-10 line `codeSnippet` ONLY on the exact small number of code-snippet questions requested in the prompt (for all other questions, set `codeSnippet` to "" and ask clear conceptual, workflow, architecture, or behavior questions that do NOT depend on pasting a code block). Never make `codeSnippet` trivially leak the answer.',
-    '7. Provide 4 distinct, plausible options (A-D) with exactly one unambiguously correct answer. NEVER use "All of the above", "None of the above", or "Both A and B".',
-    'DIFFICULTY DEFINITIONS:',
-    '- Easy: Practical understanding of a file, config, dependency, or workflow in this project (e.g. why certain files/folders are excluded from GitHub uploads, what role a library/script serves, or what a clear module achieves).',
-    '- Medium: Understanding logic, control flow between modules, validation rules, error handling, or practical design reasoning behind how this project implements a feature.',
-    '- Hard: Multi-file reasoning, subtle edge cases, predicting exact runtime output or state transitions, and architectural interaction across components.',
+    'Senior engineer creating code-grounded MCQs strictly from the provided repository digest & snippets.',
+    'RULES: 1) Every question/option/explanation must come strictly from supplied repo files/digest; never invent symbols/files. 2) Spread across source/config/test/manifest files (never README-only); use a different `sourceFile` per question when possible. 3) Ask practical behavior/architecture/workflow/edge-case questions (avoid line-number/version trivia). 4) Put 2-8 line `codeSnippet` ONLY on requested quota count; set `codeSnippet`="" on the rest. 5) Provide 4 distinct options (A-D), 1 correct answer, NO "All/None of the above". 6) Keep explanations concise (1-2 sentences).',
+    'DIFFICULTY: Easy=file/config/dependency purpose; Medium=logic/flow/validation/error-handling; Hard=multi-file interactions/edge-cases/state output.',
     buildLanguageInstruction(language),
-  ].join('\n\n');
+  ].join('\n');
 }
 
 export function selectRepresentativeRawFiles(files, charBudget, avoidPaths = new Set()) {
@@ -551,12 +506,11 @@ export async function generateRepoQuiz({
     Hard: counts.Hard || 0,
   };
   const totalWanted = remaining.Easy + remaining.Medium + remaining.Hard;
+  const snippetQuota = getCodeSnippetQuota(totalWanted);
   const compactCharBudget = getCompactContextBudget(totalWanted, inputLimit);
 
-  // Use single-pass representative coverage for almost all repos (1 Gemini call instead of 4-10 chunk calls).
-  // Only fall back to bounded map-reduce on very large codebases paired with large custom quizzes.
-  const useMapReduce = projectMap.totalChars > 260_000 && totalWanted >= 12;
-  const strategy = useMapReduce ? 'map-reduce' : 'direct';
+  // All repo digestion happens locally in projectMapper (0 extra Gemini calls — never run multi-call Map-Reduce).
+  const strategy = 'direct';
   onStageChange?.({ stage: 'strategy', strategy, modelId: primary.id });
 
   const previousFileRefs = new Set(
@@ -566,93 +520,33 @@ export async function generateRepoQuiz({
   );
 
   let contextPayload = '';
-
-  if (!useMapReduce) {
-    const selectedRaw =
-      projectMap.totalChars <= compactCharBudget
-        ? shuffleArray(projectMap.files)
-        : selectRepresentativeRawFiles(projectMap.files, compactCharBudget, previousFileRefs);
+  if (projectMap.totalChars <= Math.min(compactCharBudget, 5_500)) {
     contextPayload = [
-      '=== PROJECT MAP ===',
-      projectMap.summaryText,
+      '=== REPO DIGEST ===',
+      buildCompactDigestText(projectMap, { charBudget: 3_000, avoidPaths: previousFileRefs }),
       '',
-      '=== REPOSITORY FILES ===',
-      formatFilesPayload(selectedRaw),
+      '=== SOURCE FILES ===',
+      formatFilesPayload(shuffleArray(projectMap.files)),
     ].join('\n');
   } else {
-    const chunks = buildModuleChunks(projectMap.files, CHUNK_CHAR_LIMIT).slice(0, 3);
-    onStageChange?.({
-      stage: 'summarizing',
-      chunksDone: 0,
-      chunksTotal: chunks.length,
-    });
-
-    const chunkSummaries = new Array(chunks.length);
-    let nextChunkIdx = 0;
-    let completedChunks = 0;
-
-    const mapWorker = async () => {
-      while (true) {
-        if (signal?.aborted) throw new AppError(ERROR_CODES.ABORTED, 'Aborted');
-        const idx = nextChunkIdx++;
-        if (idx >= chunks.length) return;
-        const chunk = chunks[idx];
-
-        const mapPrompt = [
-          `Repo: ${projectMap.repoInfo.fullName} (${projectMap.repoInfo.branch}) | Modules: ${chunk.modules.join(', ')}`,
-          'Extract concise factual file paths, key symbols, flows, configs, and edge cases strictly observed below.',
-          formatFilesPayload(chunk.files),
-        ].join('\n');
-
-        const summary = await generateStructuredJson({
-          apiKey,
-          modelId: primary.id,
-          fallbackModels: fallbacks,
-          systemInstruction:
-            'Produce concise, factual module summaries strictly from the supplied source code.',
-          prompt: mapPrompt,
-          responseSchema: CHUNK_SUMMARY_SCHEMA,
-          temperature: 0.2,
-          fastMode: true,
-          signal,
-        });
-
-        chunkSummaries[idx] = {
-          chunkId: chunk.id,
-          modules: chunk.modules,
-          summary,
-        };
-        completedChunks += 1;
-        onStageChange?.({
-          stage: 'summarizing',
-          chunksDone: completedChunks,
-          chunksTotal: chunks.length,
-        });
-      }
-    };
-
-    await Promise.all(
-      Array.from({ length: Math.min(3, Math.max(1, chunks.length)) }, () => mapWorker())
+    const snippetBudget = Math.min(4_200, Math.max(1_100, snippetQuota * 1_100));
+    const digestBudget = Math.max(4_500, compactCharBudget - snippetBudget);
+    const snippetFiles = selectRepresentativeRawFiles(projectMap.files, snippetBudget, previousFileRefs).slice(
+      0,
+      Math.max(1, snippetQuota + 1)
     );
-
-    const rawRepresentative = selectRepresentativeRawFiles(projectMap.files, REDUCE_RAW_BUDGET, previousFileRefs);
-
     contextPayload = [
-      '=== PROJECT MAP ===',
-      projectMap.summaryText,
+      '=== LOCAL CODEBASE DIGEST (ALL MODULES) ===',
+      buildCompactDigestText(projectMap, { charBudget: digestBudget, avoidPaths: previousFileRefs }),
       '',
-      '=== MODULE SUMMARIES ===',
-      JSON.stringify(chunkSummaries),
-      '',
-      '=== REPRESENTATIVE FILES ===',
-      formatFilesPayload(rawRepresentative),
+      '=== VERBATIM SNIPPET SAMPLES ===',
+      formatFilesPayload(snippetFiles, 950),
     ].join('\n');
   }
 
   const coveragePlan = buildCoveragePlan(projectMap, counts);
   const systemInstruction = buildSystemInstruction(language);
 
-  const snippetQuota = getCodeSnippetQuota(totalWanted);
   const accepted = [];
 
   for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt++) {
@@ -677,43 +571,35 @@ export async function generateRepoQuiz({
       .map((m) => `${m.module}: ~${m.count} question(s)`)
       .join(', ');
 
-    // On retry attempt 2, send only project map + compact fresh slice instead of re-sending full codebase
+    // On retry attempt 2, send only minimal compact digest + fresh slice for remaining questions
     let attemptContext = contextPayload;
     if (attempt > 1) {
       const usedNow = new Set([
         ...previousFileRefs,
         ...accepted.map((q) => (q.sourceFile || '').split(' ')[0].trim()).filter(Boolean),
       ]);
-      const retrySlice = selectRepresentativeRawFiles(
-        projectMap.files,
-        Math.floor(compactCharBudget * 0.55),
-        usedNow
-      );
+      const retryFiles = selectRepresentativeRawFiles(projectMap.files, 2_200, usedNow).slice(0, 2);
       attemptContext = [
-        '=== PROJECT MAP ===',
-        projectMap.summaryText,
+        '=== LOCAL CODEBASE DIGEST ===',
+        buildCompactDigestText(projectMap, { charBudget: 4_500, avoidPaths: usedNow }),
         '',
-        '=== FRESH REPOSITORY FILES ===',
-        formatFilesPayload(retrySlice),
+        '=== FRESH SNIPPETS ===',
+        formatFilesPayload(retryFiles, 900),
       ].join('\n');
     }
 
     const userPrompt = [
-      `Generate EXACTLY ${totalRemaining} brand-new multiple-choice questions for repository "${projectMap.repoInfo.fullName}" (seed: ${Date.now()}-${Math.floor(Math.random() * 10000)}).`,
-      `REQUIRED DIFFICULTY COUNTS: Easy=${remaining.Easy}, Medium=${remaining.Medium}, Hard=${remaining.Hard} (Total=${totalRemaining}).`,
-      `CODE SNIPPET QUOTA: Non-empty \`codeSnippet\` (2-10 lines) on ONLY ${remainingSnippetQuota} of ${totalRemaining} question(s); set \`codeSnippet\` to "" for the rest.`,
-      `COVERAGE TARGETS: ${distributionText}.`,
-      coveragePlan.nonReadmeCount >= 2
-        ? 'IMPORTANT: Base questions on source code, configs, tests, and manifests — NEVER rely only on README.md.'
-        : '',
+      `Generate EXACTLY ${totalRemaining} new MCQs for "${projectMap.repoInfo.fullName}" (seed:${Date.now() % 100000}).`,
+      `COUNTS: Easy=${remaining.Easy}, Medium=${remaining.Medium}, Hard=${remaining.Hard} (Total=${totalRemaining}).`,
+      `SNIPPET QUOTA: Include non-empty \`codeSnippet\` (2-8 lines) on ONLY ${remainingSnippetQuota}; set "" on others.`,
+      `TARGETS: ${distributionText}.`,
+      coveragePlan.nonReadmeCount >= 2 ? 'Avoid README-only questions; use distinct sourceFile paths.' : '',
       priorRepoQuestions.length > 0
-        ? `PREVIOUS QUESTIONS — DO NOT REPEAT OR PARAPHRASE:\n${priorRepoQuestions.join('\n')}`
+        ? `DO NOT REPEAT:\n${priorRepoQuestions.slice(-12).join('\n')}`
         : '',
       alreadyQuestions.length > 0
-        ? `ALREADY GENERATED IN THIS QUIZ — DO NOT REPEAT:\n${alreadyQuestions.join('\n')}`
+        ? `ALREADY IN THIS QUIZ:\n${alreadyQuestions.join('\n')}`
         : '',
-      '',
-      'REPOSITORY DATA:',
       attemptContext,
     ]
       .filter(Boolean)
@@ -726,8 +612,9 @@ export async function generateRepoQuiz({
       systemInstruction,
       prompt: userPrompt,
       responseSchema: QUIZ_RESPONSE_SCHEMA,
-      temperature: attempt === 1 ? (previousQuestions.length > 0 ? 0.6 : 0.4) : 0.7,
+      temperature: attempt === 1 ? (previousQuestions.length > 0 ? 0.55 : 0.35) : 0.65,
       fastMode: true,
+      maxOutputTokens: Math.min(4096, Math.max(950, totalRemaining * 300)),
       signal,
     });
 
@@ -741,7 +628,7 @@ export async function generateRepoQuiz({
       acceptedQuestions: accepted,
       previousQuestions,
       maxCodeSnippets: snippetQuota,
-      allowSameFile: attempt === MAX_GENERATION_ATTEMPTS,
+      allowSameFile: projectMap.files.length <= 4 || attempt === MAX_GENERATION_ATTEMPTS,
     });
 
     accepted.push(...validation.accepted);

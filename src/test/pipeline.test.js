@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { parseGitHubRepoUrl } from '../services/githubUrl.js';
 import { evaluateTreeEntry, filterRepositoryTree } from '../services/fileFilter.js';
-import { buildProjectMap } from '../services/projectMapper.js';
+import { buildCompactDigestText, buildProjectMap, extractKeyLogicLines } from '../services/projectMapper.js';
 import {
   buildModuleChunks,
   compactSourceForPrompt,
@@ -274,15 +274,31 @@ describe('API token & request optimization', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
-  it('compacts source code and scales context budget to requested question count', () => {
+  it('compacts source code, builds local code digest, and scales context budget tightly', () => {
     const messy = 'const a = 1;   \r\n\r\n\r\n\r\nconst b = 2;\t \n';
     expect(compactSourceForPrompt(messy)).toBe('const a = 1;\n\nconst b = 2;');
 
-    expect(getCompactContextBudget(3)).toBe(32_000);
-    expect(getCompactContextBudget(10)).toBe(60_000);
-    expect(getCompactContextBudget(20)).toBe(85_000);
+    const logic = extractKeyLogicLines({
+      path: 'src/api/auth.js',
+      category: 'source',
+      content: `
+        // comment ignored
+        import { verify } from './jwt.js';
+        export async function checkUser(token) {
+          if (!token) throw new Error('Missing token');
+          return verify(token);
+        }
+      `,
+    });
+    expect(logic).toContain('export async function checkUser(token)');
+    expect(logic).toContain("throw new Error('Missing token')");
+
+    expect(getCompactContextBudget(3)).toBe(7_500);
+    expect(getCompactContextBudget(10)).toBe(16_000);
+    expect(getCompactContextBudget(20)).toBe(20_000);
   });
 
   it('selects round-robin representative files across modules and respects avoidPaths', () => {
@@ -299,11 +315,9 @@ describe('API token & request optimization', () => {
     expect(paths.indexOf('src/auth/guard.js')).toBeLessThan(paths.indexOf('src/auth/login.js'));
   });
 
-  it('uses a single generateContent call + session model cache across consecutive quizzes', async () => {
-    const mockFetch = vi.fn(async (url) => {
-      if (String(url).includes('/models?')) {
-        // Not matched when URL has no query string
-      }
+  it('uses single-call local digest + prefers flash-lite + caches models across consecutive quizzes', async () => {
+    const promptLengths = [];
+    const mockFetch = vi.fn(async (url, init) => {
       if (String(url).endsWith('/models')) {
         return {
           ok: true,
@@ -315,10 +329,18 @@ describe('API token & request optimization', () => {
                 supportedGenerationMethods: ['generateContent'],
                 inputTokenLimit: 1_000_000,
               },
+              {
+                name: 'models/gemini-2.5-flash-lite',
+                displayName: 'Gemini 2.5 Flash-Lite',
+                supportedGenerationMethods: ['generateContent'],
+                inputTokenLimit: 1_000_000,
+              },
             ],
           }),
         };
       }
+      const parsedBody = JSON.parse(init?.body || '{}');
+      promptLengths.push((parsedBody?.contents?.[0]?.parts?.[0]?.text || '').length);
       return {
         ok: true,
         json: async () => ({
@@ -331,12 +353,12 @@ describe('API token & request optimization', () => {
                       questions: [
                         {
                           difficulty: 'Easy',
-                          question: 'What does login() return in src/auth.js?',
+                          question: 'What does login() return in src/mod0/file.js?',
                           codeSnippet: '',
                           options: { A: 'true', B: 'false', C: 'null', D: '0' },
                           correctAnswer: 'A',
                           explanation: 'login returns true.',
-                          sourceFile: 'src/auth.js',
+                          sourceFile: 'src/mod0/file.js',
                         },
                       ],
                     }),
@@ -351,14 +373,20 @@ describe('API token & request optimization', () => {
 
     vi.stubGlobal('fetch', mockFetch);
 
+    // Simulate a huge 320KB+ repository across multiple modules
+    const largeFiles = Array.from({ length: 10 }, (_, i) => ({
+      path: `src/mod${i}/file.js`,
+      category: 'source',
+      language: 'JavaScript',
+      content: `export function login${i}() { return true; }\n` + '// filler comment line\n'.repeat(1500),
+    }));
     const projectMap = buildProjectMap({
       repoInfo: { fullName: 'demo/opt', branch: 'main', description: 'Opt' },
-      files: [
-        { path: 'src/auth.js', category: 'source', language: 'JavaScript', content: 'export function login() { return true; }' },
-        { path: 'src/api.js', category: 'source', language: 'JavaScript', content: 'export const v = 1;' },
-      ],
+      files: largeFiles,
       excludedStats: { totalSkipped: 0 },
     });
+    expect(projectMap.totalChars).toBeGreaterThan(300_000);
+    expect(buildCompactDigestText(projectMap, { charBudget: 6_000 }).length).toBeLessThanOrEqual(6_000);
 
     const uniqueKey = `AIzaOptTestKey_${Date.now()}`;
     const res1 = await generateRepoQuiz({
@@ -369,7 +397,9 @@ describe('API token & request optimization', () => {
     });
     expect(res1.questions).toHaveLength(1);
     expect(res1.strategy).toBe('direct');
-    // 1 GET /models + 1 POST :generateContent
+    expect(res1.modelId).toBe('gemini-2.5-flash-lite');
+    expect(promptLengths[0]).toBeLessThan(12_000);
+    // 1 GET /models + 1 POST :generateContent (no Map-Reduce calls even on 320KB+ repo!)
     expect(mockFetch).toHaveBeenCalledTimes(2);
 
     // Second quiz with same key reuses cached models and makes ONLY 1 generateContent call
