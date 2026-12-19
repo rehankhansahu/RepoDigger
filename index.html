@@ -3,12 +3,102 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RepoDigger — GitHub Repository Quiz Generator &amp; Codebase Test</title>
     <meta
       name="description"
-      content="RepoDigger — Dig into any GitHub codebase and test real engineering mastery with AI-powered quizzes and live proctoring."
+      content="RepoDigger turns any public or private GitHub repository into an interactive, proctored AI coding quiz. Test real codebase mastery in English or Roman Urdu."
     />
-    <title>RepoDigger — Dig into any codebase. Test real mastery.</title>
+    <meta
+      name="keywords"
+      content="GitHub repository quiz, GitHub repo test, codebase assessment, AI code quiz generator, technical MCQ test, proctored coding quiz, developer skill test, RepoDigger"
+    />
+    <meta name="author" content="Muhammad Rehan" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="theme-color" content="#2563eb" />
+    <link rel="canonical" href="https://repodigger.onrender.com/" />
+
+    <!-- Open Graph / Social Previews -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RepoDigger" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://repodigger.onrender.com/" />
+    <meta property="og:title" content="RepoDigger — GitHub Repository Quiz Generator &amp; Codebase Test" />
+    <meta
+      property="og:description"
+      content="Turn any GitHub repository into an interactive, proctored technical quiz in seconds. Client-side code digest, anti-cheat proctoring, and English / Roman Urdu support."
+    />
+    <meta property="og:image" content="https://repodigger.onrender.com/og-cover.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="RepoDigger — GitHub Repo to AI Technical Quiz" />
+
+    <!-- Twitter / X Cards -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="RepoDigger — GitHub Repository Quiz Generator &amp; Codebase Test" />
+    <meta
+      name="twitter:description"
+      content="Turn any GitHub repository into an interactive, proctored technical quiz in seconds with AI-powered codebase analysis."
+    />
+    <meta name="twitter:image" content="https://repodigger.onrender.com/og-cover.png" />
+
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./og-cover.png" />
+
+    <!-- Structured Data (JSON-LD) for Search Engines -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "RepoDigger",
+        "url": "https://repodigger.onrender.com/",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web",
+        "description": "AI-powered GitHub repository quiz generator and proctored codebase assessment platform supporting public/private repos, English, and Roman Urdu.",
+        "author": {
+          "@type": "Person",
+          "name": "Muhammad Rehan",
+          "url": "https://rehankhansahu.github.io/muhammad-rehan-portfolio/"
+        },
+        "featureList": [
+          "Generate AI MCQs directly from any GitHub repository",
+          "Client-side codebase digest for minimal token usage",
+          "Anti-cheat proctored assessments for mentors and teachers",
+          "Support for English and Roman Urdu quizzes"
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "How does RepoDigger generate a quiz from a GitHub repository?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "RepoDigger analyzes the repository tree and extracts a compact client-side code digest across modules, then uses Google Gemini to generate grounded Easy, Medium, and Hard technical multiple-choice questions."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can teachers and mentors create proctored repository tests?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Through the Mentor Desk, teachers can publish timed, anti-cheat proctored quiz links for students and review scores and violations."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does RepoDigger support both English and Roman Urdu?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes, RepoDigger generates repository quizzes and explanations in either technical English or Roman-script Urdu (Hinglish)."
+            }
+          }
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -38,6 +128,17 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:40px auto;font-family:sans-serif;padding:0 20px;line-height:1.6;">
+        <h1>RepoDigger — GitHub Repository Quiz Generator &amp; Codebase Test</h1>
+        <p>Turn any public or private GitHub repository into an interactive, proctored technical quiz in seconds.</p>
+        <ul>
+          <li>Client-Side Code Digest across modules, APIs, and configs</li>
+          <li>Anti-Cheat Proctored Tests for Mentors &amp; Students</li>
+          <li>Available in Technical English and Roman Urdu</li>
+        </ul>
+      </main>
+    </noscript>
     <script type="module" src="./src/main.jsx"></script>
   </body>
 </html>
