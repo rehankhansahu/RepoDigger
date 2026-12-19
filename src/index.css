@@ -145,10 +145,12 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background:
+  background-color: var(--bg-page);
+  background-image:
     radial-gradient(circle at 88% 4%, var(--primary-100), transparent 36%),
     radial-gradient(circle at 12% 92%, var(--mentor-50), transparent 34%),
-    var(--bg-page);
+    radial-gradient(color-mix(in srgb, var(--border-strong) 34%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 24px 24px;
   color: var(--text-primary);
   line-height: 1.55;
 }
@@ -492,7 +494,65 @@ html[data-theme='dark'] .step-pill.done {
   border-top: 3px solid var(--admin-600);
 }
 
+.auth-hero-card {
+  position: relative;
+  overflow: hidden;
+  border-top: 3px solid var(--primary-600);
+  box-shadow: var(--shadow-lg);
+}
+
+.auth-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--primary-700);
+  background: var(--primary-50);
+  border: 1px solid var(--primary-200);
+  margin: 0 auto 10px;
+}
+
+html[data-theme='dark'] .auth-pill-badge {
+  color: #93c5fd;
+}
+
+.btn-google-hero {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  min-width: 280px;
+  padding: 11px 24px;
+  font-size: 0.98rem;
+  font-weight: 700;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  cursor: pointer;
+  transition: transform var(--transition), border-color var(--transition), box-shadow var(--transition), background-color var(--transition);
+}
+
+.btn-google-hero:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--primary-500);
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.14);
+}
+
+.btn-google-hero:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .portal-card {
+  position: relative;
+  overflow: hidden;
   background: var(--bg-subtle);
   border: 1.5px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -503,6 +563,88 @@ html[data-theme='dark'] .step-pill.done {
   gap: 14px;
   text-align: left;
   transition: transform var(--transition), border-color var(--transition), box-shadow var(--transition), background-color var(--transition);
+}
+
+.portal-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  opacity: 0.85;
+}
+
+.portal-card-user::before {
+  background: var(--primary-600);
+}
+
+.portal-card-mentor::before {
+  background: var(--mentor-600);
+}
+
+.portal-card-admin::before {
+  background: var(--admin-600);
+}
+
+.portal-card .portal-arrow {
+  transition: transform var(--transition);
+}
+
+.portal-card:hover .portal-arrow {
+  transform: translateX(3px);
+}
+
+.btn-mentor-soft {
+  background: var(--mentor-50);
+  color: var(--success-text);
+  border: 1.5px solid var(--mentor-200);
+  font-weight: 700;
+}
+
+.btn-mentor-soft:hover:not(:disabled) {
+  background: var(--mentor-600);
+  color: #ffffff;
+  border-color: var(--mentor-600);
+}
+
+.btn-admin-soft {
+  background: var(--admin-50);
+  color: var(--admin-700);
+  border: 1.5px solid var(--admin-200);
+  font-weight: 700;
+}
+
+html[data-theme='dark'] .btn-admin-soft {
+  color: #c7d2fe;
+}
+
+.btn-admin-soft:hover:not(:disabled) {
+  background: var(--admin-600);
+  color: #ffffff;
+  border-color: var(--admin-600);
+}
+
+.auth-feature-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-default);
+}
+
+.auth-feature-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
 }
 
 .portal-card:hover {
