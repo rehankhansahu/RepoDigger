@@ -78,10 +78,23 @@ export function getFriendlyErrorMessage(error, lang = 'en') {
         ? 'Google Gemini API key invalid ya unauthorized hai. Settings me ja kar apni key check ya update karein.'
         : 'Your Google Gemini API key appears invalid or unauthorized. Please check or update your key in Settings.';
 
-    case ERROR_CODES.GEMINI_RATE_LIMIT:
+    case ERROR_CODES.GEMINI_RATE_LIMIT: {
+      if (details.quotaType === 'daily') {
+        return isHinglish
+          ? 'Aaj ka free Gemini daily quota khatam ho gaya hai. Kal dobara try karein ya Settings me doosri API key ya model use karein.'
+          : 'Your daily free Gemini quota is finished. Please try again tomorrow, or switch to another API key or model in Settings.';
+      }
+      if (details.quotaType === 'minute') {
+        const waitEn = details.retryAfterSec ? `about ${details.retryAfterSec} seconds` : 'about a minute';
+        const waitHi = details.retryAfterSec ? `taqreeban ${details.retryAfterSec} seconds` : 'taqreeban 1 minute';
+        return isHinglish
+          ? `Gemini API per-minute limit hit ho gayi hai. Please ${waitHi} wait kar ke dobara try karein.`
+          : `Gemini API per-minute rate limit reached. Please wait ${waitEn} and try again.`;
+      }
       return isHinglish
         ? 'Gemini API quota ya rate limit hit ho gayi hai. Thodi der baad dobara try karein ya doosra model/key use karein.'
         : 'Google Gemini API rate limit or quota exceeded. Please wait a moment and try again, or switch models in Settings.';
+    }
 
     case ERROR_CODES.GEMINI_MODEL_ERROR:
       return isHinglish

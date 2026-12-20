@@ -214,9 +214,47 @@ function buildThinkingConfig(modelId, fastMode = true) {
   return null;
 }
 
+function parseGeminiRateLimitError(errorBody, apiMsg) {
+  const details = Array.isArray(errorBody?.error?.details) ? errorBody.error.details : [];
+  let isDaily = /PerDay|per\s*day|daily/i.test(apiMsg || '');
+  let retryAfterSec = 0;
+
+  for (const detail of details) {
+    if (!detail || typeof detail !== 'object') continue;
+    if (Array.isArray(detail.violations)) {
+      for (const v of detail.violations) {
+        if (/PerDay|per\s*day|daily/i.test(v?.quotaId || '')) {
+          isDaily = true;
+        }
+      }
+    }
+    if (typeof detail.retryDelay === 'string' && detail.retryDelay) {
+      const parsed = parseFloat(detail.retryDelay);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        retryAfterSec = Math.ceil(parsed);
+      }
+    }
+  }
+
+  if (!retryAfterSec && apiMsg) {
+    const msgMatch = apiMsg.match(/retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*s/i);
+    if (msgMatch) {
+      const parsed = parseFloat(msgMatch[1]);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        retryAfterSec = Math.ceil(parsed);
+      }
+    }
+  }
+
+  return {
+    quotaType: isDaily ? 'daily' : 'minute',
+    retryAfterSec: retryAfterSec > 0 ? retryAfterSec : null,
+  };
+}
+
 /**
  * Calls Gemini `generateContent` with structured JSON output (`responseMimeType` + `responseSchema`),
- * low-latency thinking configuration, retries on transient errors/rate limits, and model fallback.
+ * smart daily vs per-minute 429 handling, strict 3-request cap, and model fallback.
  */
 export async function generateStructuredJson({
   apiKey,
@@ -235,18 +273,24 @@ export async function generateStructuredJson({
     throw new AppError(ERROR_CODES.INVALID_GEMINI_KEY, 'Gemini API key is required.');
   }
 
-  // Cap fallback chain to at most 1 backup model to avoid multiplying quota hits on the same API key.
   const candidateModels = [modelId, ...fallbackModels.map((m) => (typeof m === 'string' ? m : m.id))]
     .filter(Boolean)
-    .slice(0, 2);
+    .slice(0, 3);
+
+  const MAX_TOTAL_HTTP_REQUESTS = 3;
+  let totalHttpRequests = 0;
+  let lastRateLimitError = null;
 
   for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+    if (totalHttpRequests >= MAX_TOTAL_HTTP_REQUESTS) break;
+
     const activeModel = candidateModels[mIdx];
     const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(activeModel)}:generateContent`;
     let thinkingCfg = buildThinkingConfig(activeModel, fastMode !== false);
+    let sameModelRetries = 0;
+    let attemptIndex = 0;
 
-    const maxAttempts = 2;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    while (totalHttpRequests < MAX_TOTAL_HTTP_REQUESTS) {
       if (signal?.aborted) {
         throw new AppError(ERROR_CODES.ABORTED, 'Aborted');
       }
@@ -276,6 +320,7 @@ export async function generateStructuredJson({
         generationConfig,
       };
 
+      totalHttpRequests += 1;
       let res;
       try {
         res = await fetch(url, {
@@ -291,8 +336,9 @@ export async function generateStructuredJson({
         if (err?.name === 'AbortError') {
           throw new AppError(ERROR_CODES.ABORTED, 'Aborted');
         }
-        if (attempt < maxAttempts - 1) {
-          await sleep(500 * Math.pow(2, attempt), signal);
+        if (sameModelRetries < 1 && totalHttpRequests < MAX_TOTAL_HTTP_REQUESTS) {
+          sameModelRetries += 1;
+          await sleep(500 * Math.pow(2, attemptIndex++), signal);
           continue;
         }
         throw new AppError(ERROR_CODES.NETWORK_ERROR, err?.message || 'Network failure contacting Gemini API.');
@@ -325,7 +371,9 @@ export async function generateStructuredJson({
       // If this model variant does not support thinkingConfig/MINIMAL/LOW, retry immediately without it
       if (res.status === 400 && thinkingCfg && /thinking/i.test(apiMsg)) {
         thinkingCfg = null;
-        continue;
+        if (totalHttpRequests < MAX_TOTAL_HTTP_REQUESTS) {
+          continue;
+        }
       }
 
       if (
@@ -342,14 +390,41 @@ export async function generateStructuredJson({
         break;
       }
 
-      if ((res.status === 429 || res.status === 500 || res.status === 503) && attempt < maxAttempts - 1) {
-        await sleep(900 * Math.pow(2, attempt) + Math.random() * 300, signal);
-        continue;
-      }
-
       if (res.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
         recordGeminiRequest({ modelId: activeModel, success: false, rateLimited: true });
-        throw new AppError(ERROR_CODES.GEMINI_RATE_LIMIT, apiMsg);
+        const { quotaType, retryAfterSec } = parseGeminiRateLimitError(errorBody, apiMsg);
+        const rateLimitDetails =
+          quotaType === 'daily'
+            ? { quotaType: 'daily' }
+            : { quotaType: 'minute', ...(retryAfterSec ? { retryAfterSec } : {}) };
+        lastRateLimitError = new AppError(ERROR_CODES.GEMINI_RATE_LIMIT, apiMsg, rateLimitDetails);
+
+        const hasFallback = mIdx < candidateModels.length - 1 && totalHttpRequests < MAX_TOTAL_HTTP_REQUESTS;
+
+        if (quotaType === 'daily') {
+          if (hasFallback) {
+            break;
+          }
+          throw lastRateLimitError;
+        }
+
+        // Per-minute limit: retry same model once if retryDelay <= 10s
+        if (retryAfterSec && retryAfterSec <= 10 && sameModelRetries < 1 && totalHttpRequests < MAX_TOTAL_HTTP_REQUESTS) {
+          sameModelRetries += 1;
+          await sleep(retryAfterSec * 1000, signal);
+          continue;
+        }
+
+        if (hasFallback) {
+          break;
+        }
+        throw lastRateLimitError;
+      }
+
+      if ((res.status === 500 || res.status === 503) && sameModelRetries < 1 && totalHttpRequests < MAX_TOTAL_HTTP_REQUESTS) {
+        sameModelRetries += 1;
+        await sleep(900 * Math.pow(2, attemptIndex++) + Math.random() * 300, signal);
+        continue;
       }
 
       recordGeminiRequest({ modelId: activeModel, success: false, rateLimited: false });
@@ -357,5 +432,8 @@ export async function generateStructuredJson({
     }
   }
 
+  if (lastRateLimitError) {
+    throw lastRateLimitError;
+  }
   throw new AppError(ERROR_CODES.GEMINI_MODEL_ERROR, 'No Gemini model succeeded.');
 }

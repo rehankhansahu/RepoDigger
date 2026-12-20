@@ -3,7 +3,7 @@ import { recordGitHubRawRequest, updateGitHubRateLimitFromHeaders } from '../uti
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com';
-const DEFAULT_CONCURRENCY = 16;
+const DEFAULT_CONCURRENCY = 8;
 const MAX_RETRIES = 2;
 
 function sleep(ms, signal) {
@@ -265,15 +265,13 @@ export async function fetchRepoTree({ owner, repo, branch, token, signal }) {
 
 /**
  * Fetches file content for one repository file.
- * - Uses `raw.githubusercontent.com` (zero API rate limit) for public repos without a token,
+ * - For public repos (`!isPrivate`), always tries `raw.githubusercontent.com` first
+ *   (no Authorization header, zero core API rate limit) even if a GitHub token is present,
  *   falling back to the GitHub git blob API if needed.
- * - Uses GitHub git blob API with Bearer auth for private repos or when a token is provided
- *   (raw.githubusercontent.com rejects CORS preflights with Authorization headers).
+ * - Uses GitHub git blob API directly for private repos.
  */
 async function fetchSingleFileContent({ owner, repo, branch, file, isPrivate, token, signal }) {
-  const preferBlobApi = Boolean(token) || Boolean(isPrivate);
-
-  if (!preferBlobApi) {
+  if (!isPrivate) {
     const rawUrl = `${GITHUB_RAW_BASE}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeGitHubPath(branch)}/${encodeGitHubPath(file.path)}`;
     try {
       const res = await fetchWithRetry(rawUrl, {}, { retries: 1, signal });
