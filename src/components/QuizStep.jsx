@@ -29,6 +29,7 @@ export function QuizStep({
   proctorStarted = true,
   onStartProctoredQuiz,
   terminatedViolation = '',
+  adminWarning = '',
   quizTitle = '',
   repoFullName = '',
   repoUrl = '',
@@ -72,6 +73,11 @@ export function QuizStep({
               <strong>Detected Violation:</strong> {terminatedViolation}
             </span>
           </div>
+          {timeLimitMinutes && (
+            <p className="field-hint" style={{ margin: 0 }}>
+              Your quiz has been submitted and your timer has stopped. If time remains on the clock, Super Admin can send a warning to let you continue.
+            </p>
+          )}
           {onExitQuiz && (
             <button type="button" className="btn btn-secondary" onClick={onExitQuiz}>
               Back to User Portal
@@ -125,7 +131,7 @@ export function QuizStep({
             </div>
           </div>
 
-          <div className="actions-bar" style={{ justifyContent: 'flex-end' }}>
+          <div className="actions-bar" style={{ justifyContent: 'flex-end' }} data-proctor-allow="true">
             <button type="button" className="btn btn-primary" onClick={onStartProctoredQuiz}>
               <Maximize2 size={16} />
               <span>Start Proctored Quiz</span>
@@ -198,7 +204,21 @@ export function QuizStep({
             </pre>
           )}
 
-          <div className="options-list" role="radiogroup" aria-label={question.question}>
+          {adminWarning && (
+            <div className="alert alert-warning" role="status">
+              <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+              <span>
+                <strong>Admin Warning — Quiz Resumed:</strong> {adminWarning}
+              </span>
+            </div>
+          )}
+
+          <div
+            className="options-list"
+            role="radiogroup"
+            aria-label={question.question}
+            data-proctor-allow="true"
+          >
             {OPTION_KEYS.map((key) => {
               const optionText = question.options?.[key] || '';
               const isChosen = (isSubmitted ? submittedChoice : selectedOption) === key;
@@ -270,7 +290,7 @@ export function QuizStep({
           )}
         </div>
 
-        <div className="actions-bar" style={{ justifyContent: 'flex-end' }}>
+        <div className="actions-bar" style={{ justifyContent: 'flex-end' }} data-proctor-allow="true">
           {!isSubmitted ? (
             <button
               type="button"

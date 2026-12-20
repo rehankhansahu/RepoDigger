@@ -21,6 +21,7 @@ export function QuizStatsSidebar({
   questions = [],
   submittedAnswers = {},
   isProctored = false,
+  isTerminated = false,
   violationsCount = 0,
   quizStartedAt = null,
   timeLimitMinutes = null,
@@ -35,6 +36,7 @@ export function QuizStatsSidebar({
     timeLimitMinutes && Number(timeLimitMinutes) > 0 ? Math.round(Number(timeLimitMinutes) * 60) : null;
 
   useEffect(() => {
+    if (isTerminated) return;
     const start = quizStartedAt || Date.now();
     const tick = () => {
       const nextElapsed = Math.max(0, Math.floor((Date.now() - start) / 1000));
@@ -46,7 +48,7 @@ export function QuizStatsSidebar({
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [quizStartedAt, totalLimitSeconds, onTimeExpired]);
+  }, [quizStartedAt, totalLimitSeconds, onTimeExpired, isTerminated]);
 
   const remainingSec =
     totalLimitSeconds !== null ? Math.max(0, totalLimitSeconds - elapsedSec) : null;
@@ -100,12 +102,14 @@ export function QuizStatsSidebar({
             <Activity size={16} />
             <span>Live Quiz Stats</span>
           </div>
-          <span className={`badge ${isLowTime ? 'badge-hard' : 'badge-blue'}`}>
+          <span className={`badge ${isTerminated || isLowTime ? 'badge-hard' : 'badge-blue'}`}>
             <Clock size={12} />
             <span>
-              {remainingSec !== null
-                ? `${formatElapsed(remainingSec)} left`
-                : formatElapsed(elapsedSec)}
+              {isTerminated
+                ? '00:00 · Ended'
+                : remainingSec !== null
+                  ? `${formatElapsed(remainingSec)} left`
+                  : formatElapsed(elapsedSec)}
             </span>
           </span>
         </div>

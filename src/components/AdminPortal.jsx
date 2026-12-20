@@ -568,6 +568,7 @@ export function AdminPortal({
           onReload={loadAdminData}
           onError={setError}
           onToast={showToast}
+          canWarnResume
           title="All Platform Student Attempts & Anti-Cheat Log"
         />
       )}

@@ -32,6 +32,16 @@ const deleteQuizAttemptMock = vi.fn(async (attemptId) => {
   mockSupabaseState.attempts = mockSupabaseState.attempts.filter((a) => a.id !== attemptId);
 });
 
+const warnAndContinueAttemptMock = vi.fn(async (attemptId, { warningMessage } = {}) => {
+  const found = mockSupabaseState.attempts.find((a) => a.id === attemptId);
+  if (found) {
+    found.status = 'in_progress';
+    found.completed_at = null;
+    found.violation_reason = warningMessage || 'Admin Warning';
+  }
+  return found || null;
+});
+
 const reportCheatingViolationMock = vi.fn(async (payload) => ({
   id: 'att_viol_1',
   status: 'terminated_cheating',
@@ -106,6 +116,9 @@ vi.mock('../services/supabaseClient.js', () => ({
   completeQuizAttempt: vi.fn(),
   reportCheatingViolation: (...args) => reportCheatingViolationMock(...args),
   deleteQuizAttempt: (...args) => deleteQuizAttemptMock(...args),
+  fetchAttemptById: vi.fn(async (attemptId) => mockSupabaseState.attempts.find((a) => a.id === attemptId) || null),
+  warnAndContinueAttempt: (...args) => warnAndContinueAttemptMock(...args),
+  subscribeAttemptUpdates: vi.fn(() => () => {}),
   fetchAllQuizAttempts: vi.fn(async () => mockSupabaseState.attempts),
   subscribeAdminUpdates: vi.fn(() => () => {}),
   fetchAppSettings: vi.fn(async () => ({ read_only_mode: mockSupabaseState.readOnlyMode })),
@@ -724,6 +737,133 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       const lockedButtons = screen.getAllByRole('button', { name: /Read-Only Locked/i });
       expect(lockedButtons.length).toBe(2);
       lockedButtons.forEach((btn) => expect(btn).toBeDisabled());
+    });
+  });
+
+  it('auto-submits proctored quiz, stops timer, and alerts Admin when student clicks any outside button', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+    window.history.replaceState({}, '', '/?quiz=qz_btn_lock');
+    mockSupabaseState.sharedQuizById = {
+      id: 'qz_btn_lock',
+      title: 'Click Guard Quiz',
+      repo_full_name: 'demo/click-guard',
+      repo_url: 'https://github.com/demo/click-guard',
+      language: 'en',
+      strict_proctoring: true,
+      time_limit_minutes: 5,
+      is_active: true,
+      questions: [
+        {
+          id: 'q1',
+          difficulty: 'Easy',
+          question: 'Which port is used in demo?',
+          options: { A: '3000', B: '4000', C: '5000', D: '8080' },
+          correctAnswer: 'A',
+          explanation: 'Port 3000.',
+          sourceFile: 'src/index.js',
+        },
+      ],
+    };
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Start Proctored Quiz/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Start Proctored Quiz/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Which port is used in demo\?/i)).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Click an external button (Header theme toggle) during active proctored quiz
+    fireEvent.click(screen.getByRole('button', { name: /Switch theme|Toggle theme|Dark|Light/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Quiz Ended Immediately/i)).toBeInTheDocument();
+      expect(screen.getByText(/00:00 · Ended/i)).toBeInTheDocument();
+      expect(reportCheatingViolationMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quizId: 'qz_btn_lock',
+          reason: expect.stringMatching(/Clicked restricted button/i),
+        })
+      );
+    });
+  });
+
+  it('shows Admin Warn & Continue Quiz ONLY while background time remains, and hides it when time expires', async () => {
+    mockSupabaseState.session = {
+      user: { id: 'admin1', email: 'sir@gmail.com', user_metadata: { full_name: 'Sir Admin' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'admin1',
+      email: 'sir@gmail.com',
+      full_name: 'Sir Admin',
+      role: 'admin',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: true,
+      blocked: false,
+    };
+
+    const now = Date.now();
+    mockSupabaseState.attempts = [
+      {
+        id: 'att_active_time',
+        user_name: 'Active Time Student',
+        user_email: 'active@gmail.com',
+        quiz_title: '5 Min Quiz',
+        repo_full_name: 'demo/a',
+        score: 0,
+        total_questions: 3,
+        status: 'terminated_cheating',
+        violation_reason: 'Clicked restricted button (Dark)',
+        time_limit_minutes: 5,
+        started_at: new Date(now - 2 * 60_000).toISOString(), // 2m elapsed -> 3m left
+      },
+      {
+        id: 'att_expired_time',
+        user_name: 'Expired Time Student',
+        user_email: 'expired@gmail.com',
+        quiz_title: '5 Min Quiz',
+        repo_full_name: 'demo/a',
+        score: 0,
+        total_questions: 3,
+        status: 'terminated_cheating',
+        violation_reason: 'Switched browser tab',
+        time_limit_minutes: 5,
+        started_at: new Date(now - 8 * 60_000).toISOString(), // 8m elapsed -> expired!
+      },
+    ];
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Super Admin' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Attempts & Cheating Alerts/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Background Time Left:/i)).toBeInTheDocument();
+      expect(screen.getByText(/Background Time Expired/i)).toBeInTheDocument();
+    });
+
+    // Only ONE "Warn & Continue Quiz" button should exist (for the student with time remaining)
+    const warnBtns = screen.getAllByRole('button', { name: /Warn & Continue Quiz/i });
+    expect(warnBtns).toHaveLength(1);
+
+    fireEvent.click(warnBtns[0]);
+    await waitFor(() => {
+      expect(warnAndContinueAttemptMock).toHaveBeenCalledWith(
+        'att_active_time',
+        expect.objectContaining({
+          warningMessage: expect.stringMatching(/Final Warning from Super Admin/i),
+        })
+      );
     });
   });
 

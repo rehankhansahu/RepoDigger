@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -11,6 +11,7 @@ import {
   FileCode2,
   Mail,
   Plus,
+  RotateCcw,
   ShieldAlert,
   Trash2,
   X,
@@ -21,6 +22,7 @@ import {
   deleteQuizAttempt,
   deleteSharedQuiz,
   toggleSharedQuizActive,
+  warnAndContinueAttempt,
 } from '../services/supabaseClient.js';
 
 export function buildAttemptReportText(attempt, questions = []) {
@@ -99,21 +101,49 @@ export function formatDateTime(iso) {
   }
 }
 
+function formatRemainingClock(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function AttemptsMonitorTab({
   attempts,
   sharedQuizzes,
   onReload,
   onError,
   onToast,
+  canWarnResume = false,
   title = 'Live Student Attempts & Anti-Cheat Log',
 }) {
   const [attemptFilter, setAttemptFilter] = useState('all'); // 'all' | 'cheating' | 'completed'
   const [viewingAttempt, setViewingAttempt] = useState(null);
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
+  const [resumingAttemptId, setResumingAttemptId] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const cheatingAttempts = useMemo(
     () => attempts.filter((a) => a.status === 'terminated_cheating'),
     [attempts]
+  );
+
+  useEffect(() => {
+    if (cheatingAttempts.length === 0) return undefined;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [cheatingAttempts.length]);
+
+  const getRemainingAttemptMs = useCallback(
+    (attempt) => {
+      const linkedQuiz = sharedQuizzes.find((q) => q.id === attempt?.quiz_id);
+      const limitMins = Number(attempt?.time_limit_minutes || linkedQuiz?.time_limit_minutes || 0);
+      if (!limitMins || limitMins <= 0 || !attempt?.started_at) return null;
+      const deadlineMs = new Date(attempt.started_at).getTime() + limitMins * 60_000;
+      return Math.max(0, deadlineMs - nowMs);
+    },
+    [sharedQuizzes, nowMs]
   );
 
   const filteredAttempts = useMemo(() => {
@@ -162,6 +192,22 @@ export function AttemptsMonitorTab({
     }
   };
 
+  const handleWarnAndContinue = async (attempt) => {
+    setResumingAttemptId(attempt.id);
+    try {
+      await warnAndContinueAttempt(attempt.id, {
+        warningMessage: `Final Warning from Super Admin: Resume "${attempt.quiz_title || 'Quiz'}" with your remaining time. Any further violation will permanently lock this attempt.`,
+        existingEvents: attempt.violation_events,
+      });
+      onToast?.(`Warning sent — ${attempt.user_name || attempt.user_email} can now continue from remaining time.`);
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Could not resume attempt.');
+    } finally {
+      setResumingAttemptId('');
+    }
+  };
+
   return (
     <div className="card section-stack">
       <div className="row-between">
@@ -198,6 +244,9 @@ export function AttemptsMonitorTab({
           {filteredAttempts.map((a) => {
             const isCheating = a.status === 'terminated_cheating';
             const isCompleted = a.status === 'completed';
+            const remainingMs = isCheating ? getRemainingAttemptMs(a) : null;
+            const canContinueWithWarning =
+              isCheating && canWarnResume && (remainingMs === null || remainingMs > 0);
 
             return (
               <article
@@ -247,22 +296,51 @@ export function AttemptsMonitorTab({
                 </div>
 
                 {isCheating && (
-                  <div
-                    style={{
-                      fontSize: '0.86rem',
-                      color: 'var(--danger-text)',
-                      fontWeight: 600,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <ShieldAlert size={15} />
-                    <span>Violation: {a.violation_reason || 'Suspicious activity / tab switch detected'}</span>
+                  <div className="section-stack" style={{ gap: '6px' }}>
+                    <div
+                      style={{
+                        fontSize: '0.86rem',
+                        color: 'var(--danger-text)',
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <ShieldAlert size={15} />
+                      <span>Violation: {a.violation_reason || 'Suspicious activity / tab switch detected'}</span>
+                    </div>
+                    {remainingMs !== null && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span className={`badge mono ${remainingMs > 0 ? 'badge-medium' : 'badge-neutral'}`}>
+                          <Clock size={12} />
+                          <span>
+                            {remainingMs > 0
+                              ? `Background Time Left: ${formatRemainingClock(remainingMs)}`
+                              : 'Background Time Expired'}
+                          </span>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                  {canContinueWithWarning && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={resumingAttemptId === a.id}
+                      onClick={() => handleWarnAndContinue(a)}
+                      title="Send final warning and let student resume from remaining time"
+                    >
+                      <RotateCcw size={14} />
+                      <span>
+                        {resumingAttemptId === a.id ? 'Resuming...' : 'Warn & Continue Quiz'}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"

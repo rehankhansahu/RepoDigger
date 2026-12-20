@@ -650,6 +650,80 @@ export async function deleteQuizAttempt(attemptId) {
   if (error) throw error;
 }
 
+export async function fetchAttemptById(attemptId) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) return null;
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .select('*')
+    .eq('id', attemptId)
+    .maybeSingle();
+  if (error) return null;
+  return data || null;
+}
+
+export async function warnAndContinueAttempt(
+  attemptId,
+  { warningMessage = 'Final Warning from Super Admin: Stay on the quiz screen and do not click outside.', existingEvents = [] } = {}
+) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) throw new Error('Supabase not configured');
+
+  const current = await fetchAttemptById(attemptId);
+  if (current?.time_limit_minutes && Number(current.time_limit_minutes) > 0 && current.started_at) {
+    const deadlineMs = new Date(current.started_at).getTime() + Number(current.time_limit_minutes) * 60_000;
+    if (Date.now() >= deadlineMs) {
+      throw new Error('Student quiz time has already expired.');
+    }
+  }
+
+  const prevEvents = Array.isArray(current?.violation_events)
+    ? current.violation_events
+    : Array.isArray(existingEvents)
+      ? existingEvents
+      : [];
+
+  const cleanWarning = (warningMessage || '').trim() || 'Final Warning from Super Admin: Resume quiz without violations.';
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .update({
+      status: 'in_progress',
+      completed_at: null,
+      violation_reason: cleanWarning,
+      violation_events: [
+        ...prevEvents,
+        { type: 'admin_warning', reason: cleanWarning, timestamp: new Date().toISOString() },
+      ],
+    })
+    .eq('id', attemptId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export function subscribeAttemptUpdates(attemptId, onAttemptUpdate) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) return () => {};
+
+  const channel = supabase
+    .channel(`attempt-watch-${attemptId}`)
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'quiz_attempts', filter: `id=eq.${attemptId}` },
+      (payload) => {
+        if (payload?.new) {
+          onAttemptUpdate?.(payload.new);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
+
 export async function fetchAllQuizAttempts({ quizIds = null } = {}) {
   const supabase = getSupabase();
   if (!supabase) return [];

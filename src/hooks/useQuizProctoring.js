@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 export function useQuizProctoring({
   enabled = false,
   requireFullscreenExitCheck = false,
+  blockExternalClicks = false,
   onViolation,
 }) {
   const triggeredRef = useRef(false);
@@ -89,6 +90,20 @@ export function useQuizProctoring({
       }
     };
 
+    const handleRestrictedClick = (e) => {
+      if (!blockExternalClicks) return;
+      const interactive = e.target?.closest?.('button, a, [role="button"]');
+      if (!interactive) return;
+      if (interactive.closest('[data-proctor-allow="true"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const label = (interactive.getAttribute('aria-label') || interactive.textContent || 'Restricted button')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 48);
+      triggerOnce(`Clicked restricted button (${label})`);
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('contextmenu', handleContextMenu);
@@ -96,6 +111,7 @@ export function useQuizProctoring({
     document.addEventListener('cut', handleCopyOrCut);
     document.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('click', handleRestrictedClick, true);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -105,6 +121,7 @@ export function useQuizProctoring({
       document.removeEventListener('cut', handleCopyOrCut);
       document.removeEventListener('keydown', handleKeyDown, true);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('click', handleRestrictedClick, true);
     };
-  }, [enabled, requireFullscreenExitCheck]);
+  }, [enabled, requireFullscreenExitCheck, blockExternalClicks]);
 }

@@ -49,6 +49,7 @@ import {
   fetchAndSyncUserProfile,
   fetchAppSettings,
   fetchAssignedQuizzesForUser,
+  fetchAttemptById,
   fetchSharedQuizById,
   fetchUserQuizAttempt,
   getSupabase,
@@ -58,6 +59,7 @@ import {
   signOutUser,
   startQuizAttempt,
   subscribeAppSettings,
+  subscribeAttemptUpdates,
 } from './services/supabaseClient.js';
 
 function getInitialQuizParam() {
@@ -95,6 +97,7 @@ export function App() {
   const [activeAttemptId, setActiveAttemptId] = useState(null);
   const [proctorStarted, setProctorStarted] = useState(false);
   const [terminatedViolation, setTerminatedViolation] = useState('');
+  const [adminWarning, setAdminWarning] = useState('');
   const [quizStartedAt, setQuizStartedAt] = useState(null);
   const [assignedQuizzes, setAssignedQuizzes] = useState([]);
   const finishingRef = useRef(false);
@@ -302,17 +305,20 @@ export function App() {
         setTerminatedViolation(
           existingAttempt.violation_reason || 'Previous anti-cheat violation recorded'
         );
+        setAdminWarning('');
         setProctorStarted(true);
         setCurrentStep('quiz');
       } else if (existingAttempt?.status === 'completed') {
         setActiveAttemptId(existingAttempt.id);
         setSubmittedAnswers(existingAttempt.answers || {});
         setTerminatedViolation('');
+        setAdminWarning('');
         setProctorStarted(true);
         setCurrentStep('results');
       } else {
-        setSubmittedAnswers({});
+        setSubmittedAnswers(existingAttempt?.answers || {});
         setTerminatedViolation('');
+        setAdminWarning(existingAttempt?.violation_reason || '');
         let resolvedAttemptId = existingAttempt?.id || null;
         if (!quiz.strict_proctoring && !resolvedAttemptId) {
           try {
@@ -332,9 +338,11 @@ export function App() {
           }
         }
         setActiveAttemptId(resolvedAttemptId);
-        setProctorStarted(!quiz.strict_proctoring);
-        if (!quiz.strict_proctoring) {
-          setQuizStartedAt(Date.now());
+        const resumedStart = existingAttempt?.started_at ? new Date(existingAttempt.started_at).getTime() : null;
+        const shouldStartNow = !quiz.strict_proctoring || Boolean(existingAttempt?.id);
+        setProctorStarted(shouldStartNow);
+        if (shouldStartNow) {
+          setQuizStartedAt(resumedStart || Date.now());
         }
         setCurrentStep('quiz');
       }
@@ -405,6 +413,7 @@ export function App() {
   const handleProctorViolation = useCallback(
     async (reason) => {
       setTerminatedViolation(reason);
+      setAdminWarning('');
       try {
         if (document.fullscreenElement) {
           await document.exitFullscreen().catch(() => {});
@@ -413,7 +422,7 @@ export function App() {
         // Ignore fullscreen exit errors
       }
       try {
-        await reportCheatingViolation({
+        const saved = await reportCheatingViolation({
           attemptId: activeAttemptId,
           quizId: activeSharedQuiz?.id,
           quizTitle: activeSharedQuiz?.title,
@@ -427,6 +436,9 @@ export function App() {
           timeLimitMinutes: activeSharedQuiz?.time_limit_minutes || null,
           reason,
         });
+        if (!activeAttemptId && saved?.id) {
+          setActiveAttemptId(saved.id);
+        }
         refreshAssignedQuizzes();
       } catch {
         // Violation stays enforced in local state even if network glitches
@@ -457,8 +469,52 @@ export function App() {
   useQuizProctoring({
     enabled: proctoringEnabled,
     requireFullscreenExitCheck: true,
+    blockExternalClicks: true,
     onViolation: handleProctorViolation,
   });
+
+  // Listen for Admin "Warn & Continue Quiz" while student is on the terminated screen
+  useEffect(() => {
+    if (
+      activePortal !== 'user' ||
+      currentStep !== 'quiz' ||
+      !terminatedViolation ||
+      !activeAttemptId
+    ) {
+      return undefined;
+    }
+
+    const applyResumedAttempt = (updated) => {
+      if (!updated || updated.status !== 'in_progress') return;
+      const limitMins = Number(updated.time_limit_minutes || activeSharedQuiz?.time_limit_minutes || 0);
+      const startedMs = updated.started_at ? new Date(updated.started_at).getTime() : quizStartedAt;
+      if (limitMins > 0 && startedMs && Date.now() >= startedMs + limitMins * 60_000) {
+        return;
+      }
+      finishingRef.current = false;
+      setTerminatedViolation('');
+      setAdminWarning(
+        updated.violation_reason || 'Final Warning from Admin: Resume quiz without violations.'
+      );
+      if (startedMs) {
+        setQuizStartedAt(startedMs);
+      }
+      if (updated.answers && typeof updated.answers === 'object') {
+        setSubmittedAnswers(updated.answers);
+      }
+      setProctorStarted(true);
+    };
+
+    const unsubscribe = subscribeAttemptUpdates(activeAttemptId, applyResumedAttempt);
+    const pollId = setInterval(() => {
+      fetchAttemptById(activeAttemptId).then(applyResumedAttempt).catch(() => {});
+    }, 3000);
+
+    return () => {
+      unsubscribe();
+      clearInterval(pollId);
+    };
+  }, [activePortal, currentStep, terminatedViolation, activeAttemptId, activeSharedQuiz, quizStartedAt]);
 
   const handleStartProctoredQuiz = async () => {
     try {
@@ -469,6 +525,7 @@ export function App() {
       // Headless / mobile fallback
     }
 
+    let resolvedStartedMs = Date.now();
     try {
       if (!activeAttemptId && activeSharedQuiz && session?.user) {
         const attempt = await startQuizAttempt({
@@ -484,13 +541,17 @@ export function App() {
         if (attempt?.id) {
           setActiveAttemptId(attempt.id);
         }
+        if (attempt?.started_at) {
+          resolvedStartedMs = new Date(attempt.started_at).getTime();
+        }
       }
     } catch {
       // Continue cleanly; reportCheatingViolation also supports fallback insert
     }
 
     finishingRef.current = false;
-    setQuizStartedAt(Date.now());
+    setAdminWarning('');
+    setQuizStartedAt(resolvedStartedMs);
     setProctorStarted(true);
   };
 
@@ -1113,6 +1174,7 @@ export function App() {
                     proctorStarted={proctorStarted}
                     onStartProctoredQuiz={handleStartProctoredQuiz}
                     terminatedViolation={terminatedViolation}
+                    adminWarning={adminWarning}
                     quizTitle={activeSharedQuiz?.title || ''}
                     repoFullName={
                       activeSharedQuiz?.repo_full_name || projectMap?.repoInfo?.fullName || repoUrl
@@ -1133,6 +1195,7 @@ export function App() {
                     questions={questions}
                     submittedAnswers={submittedAnswers}
                     isProctored={isProctoredQuiz}
+                    isTerminated={Boolean(terminatedViolation)}
                     violationsCount={terminatedViolation ? 1 : 0}
                     quizStartedAt={quizStartedAt}
                     timeLimitMinutes={activeSharedQuiz?.time_limit_minutes || null}
