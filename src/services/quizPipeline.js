@@ -270,6 +270,15 @@ function isNearDuplicate(candidateText, existingTexts, threshold = 0.65) {
   return false;
 }
 
+function normalizeForLeakCheck(str) {
+  return (str || '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[;,]+$/g, '')
+    .trim();
+}
+
 /**
  * Validates raw questions from Gemini against strict quality, grounding, language,
  * uniqueness, code-snippet budget, and per-difficulty count constraints.
@@ -381,7 +390,17 @@ export function validateQuizQuestions({
       continue;
     }
 
-    if (!allowSameFile && codeSnippet && snippetCount >= maxCodeSnippets) {
+    let finalSnippet = codeSnippet;
+    if (finalSnippet) {
+      const normalizedSnippet = normalizeForLeakCheck(finalSnippet);
+      const correctText = normalizeForLeakCheck(opts[correctAnswer] || '');
+      if (correctText.length >= 8 && normalizedSnippet.includes(correctText)) {
+        finalSnippet = '';
+        rejectedReasons.push('snippet_removed_answer_leak');
+      }
+    }
+
+    if (!allowSameFile && finalSnippet && snippetCount >= maxCodeSnippets) {
       rejectedReasons.push('exceeded_code_snippet_budget');
       continue;
     }
@@ -390,7 +409,7 @@ export function validateQuizQuestions({
       id: item.id || `q${acceptedQuestions.length + accepted.length + 1}`,
       difficulty: diff,
       question: qText,
-      codeSnippet,
+      codeSnippet: finalSnippet,
       options: {
         A: optionValues[0],
         B: optionValues[1],
@@ -405,7 +424,7 @@ export function validateQuizQuestions({
     need[diff] -= 1;
     if (baseFile) usedBaseFiles.add(baseFile);
     if (isReadme) readmeCount += 1;
-    if (codeSnippet) snippetCount += 1;
+    if (finalSnippet) snippetCount += 1;
   }
 
   return {
@@ -425,7 +444,7 @@ function buildLanguageInstruction(language) {
 function buildSystemInstruction(language) {
   return [
     'Senior engineer creating code-grounded MCQs strictly from the provided repository digest & snippets.',
-    'RULES: 1) Every question/option/explanation must come strictly from supplied repo files/digest; never invent symbols/files. 2) Spread across source/config/test/manifest files (never README-only); use a different `sourceFile` per question when possible. 3) Ask practical behavior/architecture/workflow/edge-case questions (avoid line-number/version trivia). 4) Put 2-8 line `codeSnippet` ONLY on requested quota count; set `codeSnippet`="" on the rest. 5) Provide 4 distinct options (A-D), 1 correct answer, NO "All/None of the above". 6) Keep explanations concise (1-2 sentences).',
+    'RULES: 1) Every question/option/explanation must come strictly from supplied repo files/digest; never invent symbols/files. 2) Spread across source/config/test/manifest files (never README-only); use a different `sourceFile` per question when possible. 3) Ask practical behavior/architecture/workflow/edge-case questions (avoid line-number/version trivia). 4) Put 2-8 line `codeSnippet` ONLY on requested quota count; set `codeSnippet`="" on the rest. The `codeSnippet` must give context only — it must NOT contain the correct option\'s text, a line equal to it, or anything that lets the student copy the answer. The question must ask about behavior, purpose, effect, output or relationship, so the snippet alone does not answer it. If a good snippet-based question is not possible, set `codeSnippet` to "". 5) Provide 4 distinct options (A-D), 1 correct answer, NO "All/None of the above". 6) Keep explanations concise (1-2 sentences).',
     'DIFFICULTY: Easy=file/config/dependency purpose; Medium=logic/flow/validation/error-handling; Hard=multi-file interactions/edge-cases/state output.',
     buildLanguageInstruction(language),
   ].join('\n');
@@ -592,6 +611,7 @@ export async function generateRepoQuiz({
       `Generate EXACTLY ${totalRemaining} new MCQs for "${projectMap.repoInfo.fullName}" (seed:${Date.now() % 100000}).`,
       `COUNTS: Easy=${remaining.Easy}, Medium=${remaining.Medium}, Hard=${remaining.Hard} (Total=${totalRemaining}).`,
       `SNIPPET QUOTA: Include non-empty \`codeSnippet\` (2-8 lines) on ONLY ${remainingSnippetQuota}; set "" on others.`,
+      'Snippets must not contain the correct option text.',
       `TARGETS: ${distributionText}.`,
       coveragePlan.nonReadmeCount >= 2 ? 'Avoid README-only questions; use distinct sourceFile paths.' : '',
       priorRepoQuestions.length > 0

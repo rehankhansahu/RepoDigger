@@ -249,6 +249,52 @@ describe('quizPipeline validation & chunking', () => {
     expect(res.accepted).toHaveLength(1);
     expect(res.accepted[0].sourceFile).toBe('src/api.js');
   });
+
+  it('strips codeSnippet when it leaks the correct option text while preserving non-leaking snippets', () => {
+    const res = validateQuizQuestions({
+      rawQuestions: [
+        {
+          id: '1',
+          difficulty: 'Easy',
+          question: 'Which CSS variable defines the monospace font stack?',
+          codeSnippet: ':root {\n  --font-mono: var(--font-paper-mono);\n}',
+          options: {
+            A: '--font-mono: var(--font-paper-mono);',
+            B: '--font-sans: Inter, sans-serif;',
+            C: '--font-serif: Georgia, serif;',
+            D: '--font-display: system-ui;',
+          },
+          correctAnswer: 'A',
+          explanation: 'It maps --font-mono to --font-paper-mono.',
+          sourceFile: 'src/auth.js',
+        },
+        {
+          id: '2',
+          difficulty: 'Medium',
+          question: 'Why does src/api.js check the token before fetching?',
+          codeSnippet: 'export function callApi(token) {\n  return fetchWithAuth(token);\n}',
+          options: {
+            A: 'To prevent unauthenticated requests from hitting protected endpoints',
+            B: 'To compress JSON payloads in localStorage',
+            C: 'To disable CORS headers automatically',
+            D: 'To reset browser cookies on every call',
+          },
+          correctAnswer: 'A',
+          explanation: 'Guard check avoids unauthorized API calls.',
+          sourceFile: 'src/api.js',
+        },
+      ],
+      remainingCounts: { Easy: 1, Medium: 1, Hard: 0 },
+      validFiles,
+      language: 'en',
+      maxCodeSnippets: 1,
+    });
+
+    expect(res.accepted).toHaveLength(2);
+    expect(res.accepted[0].codeSnippet).toBe('');
+    expect(res.accepted[1].codeSnippet).toContain('fetchWithAuth');
+    expect(res.rejectedReasons).toContain('snippet_removed_answer_leak');
+  });
 });
 
 describe('storage helpers', () => {
