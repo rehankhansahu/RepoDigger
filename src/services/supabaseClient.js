@@ -406,24 +406,46 @@ export async function createSharedQuiz({
   };
 }
 
+export function formatServerAttemptError(error, language = 'en') {
+  const msg = (error?.message || '').toLowerCase();
+  const isHi = language === 'hinglish';
+  if (msg.includes('expired') || msg.includes('time limit')) {
+    return isHi
+      ? 'Quiz ka waqt khatam ho gaya hai. Aapka attempt ab submit kiya ja raha hai.'
+      : 'Your quiz time limit has expired. Finalizing your attempt now.';
+  }
+  if (msg.includes('already answered')) {
+    return isHi
+      ? 'Ye sawal pehle hi submit ho chuka hai.'
+      : 'This question has already been answered.';
+  }
+  if (msg.includes('finalized') || msg.includes('not active')) {
+    return isHi
+      ? 'Ye quiz attempt pehle hi submit ya band ho chuka hai.'
+      : 'This quiz attempt is already completed or closed.';
+  }
+  if (msg.includes('read-only')) {
+    return isHi
+      ? 'Site is waqt Read-Only Mode me hai.'
+      : 'The site is currently in Read-Only Mode.';
+  }
+  return error?.message || (isHi ? 'Server se jawab verify nahi ho saka.' : 'Could not verify answer on server.');
+}
+
 export async function fetchAssignedQuizzesForUser(userEmail, userId) {
   const supabase = getSupabase();
   const cleanEmail = (userEmail || '').trim().toLowerCase();
   if (!supabase || !cleanEmail) return [];
 
-  const { data: quizzes, error } = await supabase
-    .from('shared_quizzes')
-    .select('*')
-    .eq('is_active', true)
-    .contains('assigned_emails', [cleanEmail])
-    .order('created_at', { ascending: false });
+  const { data: quizzes, error } = await supabase.rpc('get_assigned_quizzes_for_student');
   if (error) throw error;
 
-  if (!quizzes || quizzes.length === 0) return [];
+  const quizList = Array.isArray(quizzes) ? quizzes : [];
+  if (quizList.length === 0) return [];
 
   let attemptsMap = new Map();
   if (userId) {
-    const quizIds = quizzes.map((q) => q.id);
+    const quizIds = quizList.map((q) => q.id);
     const { data: userAttempts } = await supabase
       .from('quiz_attempts')
       .select('*')
@@ -437,7 +459,7 @@ export async function fetchAssignedQuizzesForUser(userEmail, userId) {
     }
   }
 
-  return quizzes.map((q) => ({
+  return quizList.map((q) => ({
     ...q,
     userAttempt: attemptsMap.get(q.id) || null,
   }));
@@ -446,13 +468,9 @@ export async function fetchAssignedQuizzesForUser(userEmail, userId) {
 export async function fetchSharedQuizById(quizId) {
   const supabase = getSupabase();
   if (!supabase || !quizId) return null;
-  const { data, error } = await supabase
-    .from('shared_quizzes')
-    .select('*')
-    .eq('id', quizId)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc('get_student_quiz', { p_quiz_id: quizId });
   if (error) throw error;
-  return data;
+  return data || null;
 }
 
 export async function fetchAdminSharedQuizzes({ createdBy = null } = {}) {
@@ -507,139 +525,51 @@ export async function fetchUserQuizAttempt(quizId, userId) {
   return data;
 }
 
-export async function startQuizAttempt({
-  quizId,
-  quizTitle,
-  repoFullName,
-  user,
-  profile,
-  totalQuestions,
-  questions = [],
-  timeLimitMinutes = null,
-}) {
+export async function startQuizAttempt({ quizId, user }) {
   const supabase = getSupabase();
-  if (!supabase || !user) return null;
-  const payload = {
-    quiz_id: quizId || null,
-    quiz_title: quizTitle || repoFullName || 'Repo Quiz',
-    repo_full_name: repoFullName || '',
-    user_id: user.id,
-    user_email: (user.email || '').toLowerCase(),
-    user_name: profile?.full_name || user.user_metadata?.full_name || user.email,
-    status: 'in_progress',
-    score: 0,
-    total_questions: totalQuestions || 0,
-    answers: {},
-    questions_snapshot: Array.isArray(questions) ? questions : [],
-    time_limit_minutes: timeLimitMinutes || null,
-  };
+  if (!supabase || !user || !quizId) return null;
+  const { data, error } = await supabase.rpc('start_attempt', { p_quiz_id: quizId });
+  if (error) throw error;
+  return data || null;
+}
 
-  const { data, error } = await supabase
-    .from('quiz_attempts')
-    .insert(payload)
-    .select()
-    .single();
+export async function submitQuizAnswer({ attemptId, questionId, choice }) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) throw new Error('Supabase or attempt missing');
+  const { data, error } = await supabase.rpc('submit_answer', {
+    p_attempt_id: attemptId,
+    p_question_id: questionId,
+    p_choice: choice,
+  });
   if (error) throw error;
   return data;
 }
 
-export async function completeQuizAttempt({
-  attemptId,
-  score,
-  totalQuestions,
-  answers,
-  questions = [],
-  timedOut = false,
-}) {
+export async function completeQuizAttempt({ attemptId }) {
   const supabase = getSupabase();
   if (!supabase || !attemptId) return null;
-  const updatePayload = {
-    status: 'completed',
-    score,
-    total_questions: totalQuestions,
-    answers,
-    timed_out: Boolean(timedOut),
-    completed_at: new Date().toISOString(),
-  };
-  if (Array.isArray(questions) && questions.length > 0) {
-    updatePayload.questions_snapshot = questions;
-  }
-  const { data, error } = await supabase
-    .from('quiz_attempts')
-    .update(updatePayload)
-    .eq('id', attemptId)
-    .select()
-    .single();
+  const { data, error } = await supabase.rpc('finish_attempt', {
+    p_attempt_id: attemptId,
+  });
   if (error) throw error;
-  return data;
+  return data || null;
 }
 
 export async function reportCheatingViolation({
   attemptId,
   quizId,
-  quizTitle,
-  repoFullName,
   user,
-  profile,
-  score = 0,
-  totalQuestions = 0,
-  answers = {},
-  questions = [],
-  timeLimitMinutes = null,
   reason,
 }) {
   const supabase = getSupabase();
   if (!supabase || !user) return null;
 
-  const eventEntry = {
-    reason,
-    timestamp: new Date().toISOString(),
-  };
-
-  if (attemptId) {
-    const updatePayload = {
-      status: 'terminated_cheating',
-      score,
-      total_questions: totalQuestions,
-      answers,
-      violation_reason: reason,
-      violation_events: [eventEntry],
-      completed_at: new Date().toISOString(),
-    };
-    if (Array.isArray(questions) && questions.length > 0) {
-      updatePayload.questions_snapshot = questions;
-    }
-    const { data, error } = await supabase
-      .from('quiz_attempts')
-      .update(updatePayload)
-      .eq('id', attemptId)
-      .select()
-      .single();
-    if (!error) return data;
-  }
-
-  // Fallback insert if violation occurred before attemptId resolved
-  const { data } = await supabase
-    .from('quiz_attempts')
-    .insert({
-      quiz_id: quizId || null,
-      quiz_title: quizTitle || repoFullName || 'Repo Quiz',
-      repo_full_name: repoFullName || '',
-      user_id: user.id,
-      user_email: (user.email || '').toLowerCase(),
-      user_name: profile?.full_name || user.user_metadata?.full_name || user.email,
-      status: 'terminated_cheating',
-      score,
-      total_questions: totalQuestions,
-      answers,
-      questions_snapshot: Array.isArray(questions) ? questions : [],
-      time_limit_minutes: timeLimitMinutes || null,
-      violation_reason: reason,
-      violation_events: [eventEntry],
-      completed_at: new Date().toISOString(),
-    })
-    .select()
-    .single();
+  const { data, error } = await supabase.rpc('report_cheating_violation', {
+    p_quiz_id: quizId || '',
+    p_attempt_id: attemptId || null,
+    p_reason: reason || 'Suspicious activity detected',
+  });
+  if (error) throw error;
   return data || null;
 }
 

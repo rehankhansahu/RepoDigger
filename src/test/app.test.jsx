@@ -42,6 +42,17 @@ const warnAndContinueAttemptMock = vi.fn(async (attemptId, { warningMessage } = 
   return found || null;
 });
 
+const completeQuizAttemptMock = vi.fn(async () => ({
+  attempt: { id: 'att_1', status: 'completed', score: 1, total_questions: 1, timed_out: false },
+  questions: [],
+}));
+
+const submitQuizAnswerMock = vi.fn(async ({ choice }) => ({
+  correct: choice === 'A',
+  correctAnswer: 'A',
+  explanation: 'Server verified explanation.',
+}));
+
 const reportCheatingViolationMock = vi.fn(async (payload) => ({
   id: 'att_viol_1',
   status: 'terminated_cheating',
@@ -113,7 +124,21 @@ vi.mock('../services/supabaseClient.js', () => ({
   deleteSharedQuiz: vi.fn(),
   fetchUserQuizAttempt: vi.fn(async () => mockSupabaseState.existingAttempt),
   startQuizAttempt: (...args) => startQuizAttemptMock(...args),
-  completeQuizAttempt: vi.fn(),
+  submitQuizAnswer: (...args) => submitQuizAnswerMock(...args),
+  completeQuizAttempt: (...args) => completeQuizAttemptMock(...args),
+  formatServerAttemptError: (err, lang = 'en') => {
+    const msg = (err?.message || '').toLowerCase();
+    const isHi = lang === 'hinglish';
+    if (msg.includes('expired') || msg.includes('time limit')) {
+      return isHi
+        ? 'Quiz ka waqt khatam ho gaya hai. Aapka attempt ab submit kiya ja raha hai.'
+        : 'Your quiz time limit has expired. Finalizing your attempt now.';
+    }
+    if (msg.includes('already answered')) {
+      return isHi ? 'Ye sawal pehle hi submit ho chuka hai.' : 'This question has already been answered.';
+    }
+    return err?.message || 'Error';
+  },
   reportCheatingViolation: (...args) => reportCheatingViolationMock(...args),
   deleteQuizAttempt: (...args) => deleteQuizAttemptMock(...args),
   fetchAttemptById: vi.fn(async (attemptId) => mockSupabaseState.attempts.find((a) => a.id === attemptId) || null),
@@ -864,6 +889,71 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
           warningMessage: expect.stringMatching(/Final Warning from Super Admin/i),
         })
       );
+    });
+  });
+
+  it('checks shared quiz answers via server submitQuizAnswer and shows server score on Results', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+    window.history.replaceState({}, '', '/?quiz=qz_secure_1');
+    mockSupabaseState.sharedQuizById = {
+      id: 'qz_secure_1',
+      title: 'Server Verified Quiz',
+      repo_full_name: 'demo/secure',
+      repo_url: 'https://github.com/demo/secure',
+      language: 'en',
+      strict_proctoring: false,
+      time_limit_minutes: 10,
+      is_active: true,
+      // Sanitized: NO correctAnswer, NO explanation!
+      questions: [
+        {
+          id: 'q1',
+          difficulty: 'Easy',
+          question: 'Which function validates tokens?',
+          options: { A: 'verifyJwt', B: 'parseUrl', C: 'hashPass', D: 'logEvent' },
+          sourceFile: 'src/auth.js',
+        },
+      ],
+    };
+
+    completeQuizAttemptMock.mockResolvedValueOnce({
+      attempt: { id: 'att_1', status: 'completed', score: 1, total_questions: 1, timed_out: false },
+      questions: [
+        {
+          id: 'q1',
+          difficulty: 'Easy',
+          question: 'Which function validates tokens?',
+          options: { A: 'verifyJwt', B: 'parseUrl', C: 'hashPass', D: 'logEvent' },
+          correctAnswer: 'A',
+          explanation: 'Server verified explanation.',
+          sourceFile: 'src/auth.js',
+        },
+      ],
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Which function validates tokens\?/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /verifyJwt/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Answer/i }));
+
+    await waitFor(() => {
+      expect(submitQuizAnswerMock).toHaveBeenCalledWith({
+        attemptId: 'att_1',
+        questionId: 'q1',
+        choice: 'A',
+      });
+      expect(screen.getByText(/Server verified explanation\./i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /View Final Results/i }));
+
+    await waitFor(() => {
+      expect(completeQuizAttemptMock).toHaveBeenCalledWith({ attemptId: 'att_1' });
+      expect(screen.getByText('100% Accuracy')).toBeInTheDocument();
     });
   });
 

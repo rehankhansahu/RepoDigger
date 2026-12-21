@@ -78,6 +78,8 @@ export function ResultsStep({
   repoUrl,
   questions,
   submittedAnswers,
+  serverScore = null,
+  serverTotal = null,
   onRetakeQuiz,
   onGenerateNewQuiz,
   isProctored = false,
@@ -85,8 +87,11 @@ export function ResultsStep({
   user = null,
   onGenerateDifferentQuestions,
 }) {
-  const total = questions.length;
-  const correctTotal = questions.filter((q) => submittedAnswers[q.id] === q.correctAnswer).length;
+  const total = typeof serverTotal === 'number' && serverTotal > 0 ? serverTotal : questions.length;
+  const correctTotal =
+    typeof serverScore === 'number'
+      ? serverScore
+      : questions.filter((q) => submittedAnswers[q.id] === q.correctAnswer).length;
   const percentage = total > 0 ? Math.round((correctTotal / total) * 100) : 0;
 
   const breakdown = LEVELS.map((level) => {

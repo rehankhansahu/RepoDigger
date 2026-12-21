@@ -30,6 +30,8 @@ export function QuizStep({
   onStartProctoredQuiz,
   terminatedViolation = '',
   adminWarning = '',
+  answerError = '',
+  isSubmittingAnswer = false,
   quizTitle = '',
   repoFullName = '',
   repoUrl = '',
@@ -290,15 +292,22 @@ export function QuizStep({
           )}
         </div>
 
+        {answerError && (
+          <div className="alert alert-danger" role="alert">
+            <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>{answerError}</span>
+          </div>
+        )}
+
         <div className="actions-bar" style={{ justifyContent: 'flex-end' }} data-proctor-allow="true">
           {!isSubmitted ? (
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!selectedOption}
+              disabled={!selectedOption || isSubmittingAnswer}
               onClick={onSubmitAnswer}
             >
-              <span>{t(language, 'quiz.submitAnswer')}</span>
+              <span>{isSubmittingAnswer ? 'Checking...' : t(language, 'quiz.submitAnswer')}</span>
             </button>
           ) : (
             <button type="button" className="btn btn-primary" onClick={onNext}>

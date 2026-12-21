@@ -52,12 +52,14 @@ import {
   fetchAttemptById,
   fetchSharedQuizById,
   fetchUserQuizAttempt,
+  formatServerAttemptError,
   getSupabase,
   isSupabaseConfigured,
   reportCheatingViolation,
   setReadOnlyMode,
   signOutUser,
   startQuizAttempt,
+  submitQuizAnswer,
   subscribeAppSettings,
   subscribeAttemptUpdates,
 } from './services/supabaseClient.js';
@@ -98,6 +100,9 @@ export function App() {
   const [proctorStarted, setProctorStarted] = useState(false);
   const [terminatedViolation, setTerminatedViolation] = useState('');
   const [adminWarning, setAdminWarning] = useState('');
+  const [answerError, setAnswerError] = useState('');
+  const [isSubmittingAnswer, setIsSubmittingAnswer] = useState(false);
+  const [serverResult, setServerResult] = useState(null);
   const [quizStartedAt, setQuizStartedAt] = useState(null);
   const [assignedQuizzes, setAssignedQuizzes] = useState([]);
   const finishingRef = useRef(false);
@@ -306,31 +311,40 @@ export function App() {
           existingAttempt.violation_reason || 'Previous anti-cheat violation recorded'
         );
         setAdminWarning('');
+        setAnswerError('');
+        setServerResult(null);
         setProctorStarted(true);
         setCurrentStep('quiz');
       } else if (existingAttempt?.status === 'completed') {
         setActiveAttemptId(existingAttempt.id);
         setSubmittedAnswers(existingAttempt.answers || {});
+        if (
+          Array.isArray(existingAttempt.questions_snapshot) &&
+          existingAttempt.questions_snapshot.some((item) => Boolean(item?.correctAnswer))
+        ) {
+          setQuestions(existingAttempt.questions_snapshot);
+        }
+        setServerResult({
+          score: existingAttempt.score,
+          totalQuestions: existingAttempt.total_questions,
+        });
         setTerminatedViolation('');
         setAdminWarning('');
+        setAnswerError('');
         setProctorStarted(true);
         setCurrentStep('results');
       } else {
         setSubmittedAnswers(existingAttempt?.answers || {});
         setTerminatedViolation('');
         setAdminWarning(existingAttempt?.violation_reason || '');
+        setAnswerError('');
+        setServerResult(null);
         let resolvedAttemptId = existingAttempt?.id || null;
         if (!quiz.strict_proctoring && !resolvedAttemptId) {
           try {
             const started = await startQuizAttempt({
               quizId: quiz.id,
-              quizTitle: quiz.title,
-              repoFullName: quiz.repo_full_name,
               user: session.user,
-              profile: userProfile,
-              totalQuestions: quizQuestions.length,
-              questions: quizQuestions,
-              timeLimitMinutes: quiz.time_limit_minutes || null,
             });
             resolvedAttemptId = started?.id || null;
           } catch {
@@ -425,15 +439,7 @@ export function App() {
         const saved = await reportCheatingViolation({
           attemptId: activeAttemptId,
           quizId: activeSharedQuiz?.id,
-          quizTitle: activeSharedQuiz?.title,
-          repoFullName: activeSharedQuiz?.repo_full_name,
           user: session?.user,
-          profile: userProfile,
-          score: computeScore(submittedAnswers),
-          totalQuestions: questions.length,
-          answers: submittedAnswers,
-          questions,
-          timeLimitMinutes: activeSharedQuiz?.time_limit_minutes || null,
           reason,
         });
         if (!activeAttemptId && saved?.id) {
@@ -530,13 +536,7 @@ export function App() {
       if (!activeAttemptId && activeSharedQuiz && session?.user) {
         const attempt = await startQuizAttempt({
           quizId: activeSharedQuiz.id,
-          quizTitle: activeSharedQuiz.title,
-          repoFullName: activeSharedQuiz.repo_full_name,
           user: session.user,
-          profile: userProfile,
-          totalQuestions: questions.length,
-          questions,
-          timeLimitMinutes: activeSharedQuiz.time_limit_minutes || null,
         });
         if (attempt?.id) {
           setActiveAttemptId(attempt.id);
@@ -618,6 +618,9 @@ export function App() {
     setActiveSharedQuiz(null);
     setActiveAttemptId(null);
     setTerminatedViolation('');
+    setAdminWarning('');
+    setAnswerError('');
+    setServerResult(null);
     setProctorStarted(false);
     setSharedQuizError('');
     try {
@@ -653,6 +656,9 @@ export function App() {
     setActiveSharedQuiz(null);
     setActiveAttemptId(null);
     setTerminatedViolation('');
+    setAdminWarning('');
+    setAnswerError('');
+    setServerResult(null);
     setProctorStarted(false);
     setCurrentStep('generate');
     setIsRunning(true);
@@ -780,29 +786,22 @@ export function App() {
     abortRef.current?.abort();
   };
 
-  const handleSubmitAnswer = () => {
-    const q = questions[currentQuestionIndex];
-    if (!q || !selectedOption) return;
-    setSubmittedAnswers((prev) => ({
-      ...prev,
-      [q.id]: selectedOption,
-    }));
-  };
-
   const finishCurrentQuiz = useCallback(
     async ({ timedOut = false } = {}) => {
       if (finishingRef.current) return;
       finishingRef.current = true;
       if (activeAttemptId) {
         try {
-          await completeQuizAttempt({
-            attemptId: activeAttemptId,
-            score: computeScore(submittedAnswers),
-            totalQuestions: questions.length,
-            answers: submittedAnswers,
-            questions,
-            timedOut,
-          });
+          const result = await completeQuizAttempt({ attemptId: activeAttemptId });
+          if (Array.isArray(result?.questions) && result.questions.length > 0) {
+            setQuestions(result.questions);
+          }
+          if (result?.attempt && typeof result.attempt.score === 'number') {
+            setServerResult({
+              score: result.attempt.score,
+              totalQuestions: result.attempt.total_questions ?? questions.length,
+            });
+          }
           refreshAssignedQuizzes();
         } catch {
           // Ignore network glitches on result completion
@@ -817,8 +816,57 @@ export function App() {
       }
       setCurrentStep('results');
     },
-    [activeAttemptId, computeScore, questions, refreshAssignedQuizzes, submittedAnswers]
+    [activeAttemptId, questions.length, refreshAssignedQuizzes]
   );
+
+  const handleSubmitAnswer = async () => {
+    const q = questions[currentQuestionIndex];
+    if (!q || !selectedOption) return;
+    setAnswerError('');
+
+    // Self Practice / locally generated quizzes stay 100% client-side
+    if (!activeSharedQuiz || !activeAttemptId) {
+      setSubmittedAnswers((prev) => ({
+        ...prev,
+        [q.id]: selectedOption,
+      }));
+      return;
+    }
+
+    setIsSubmittingAnswer(true);
+    try {
+      const feedback = await submitQuizAnswer({
+        attemptId: activeAttemptId,
+        questionId: q.id,
+        choice: selectedOption,
+      });
+      if (feedback) {
+        setQuestions((prev) =>
+          prev.map((item) =>
+            item.id === q.id
+              ? {
+                  ...item,
+                  correctAnswer: feedback.correctAnswer ?? item.correctAnswer,
+                  explanation: feedback.explanation ?? item.explanation,
+                }
+              : item
+          )
+        );
+      }
+      setSubmittedAnswers((prev) => ({
+        ...prev,
+        [q.id]: selectedOption,
+      }));
+    } catch (err) {
+      const friendly = formatServerAttemptError(err, language);
+      setAnswerError(friendly);
+      if (/expired|time limit|finalized/i.test(err?.message || '')) {
+        await finishCurrentQuiz({ timedOut: true });
+      }
+    } finally {
+      setIsSubmittingAnswer(false);
+    }
+  };
 
   const handleNextQuestion = async () => {
     if (currentQuestionIndex < questions.length - 1) {
@@ -1175,6 +1223,8 @@ export function App() {
                     onStartProctoredQuiz={handleStartProctoredQuiz}
                     terminatedViolation={terminatedViolation}
                     adminWarning={adminWarning}
+                    answerError={answerError}
+                    isSubmittingAnswer={isSubmittingAnswer}
                     quizTitle={activeSharedQuiz?.title || ''}
                     repoFullName={
                       activeSharedQuiz?.repo_full_name || projectMap?.repoInfo?.fullName || repoUrl
@@ -1220,6 +1270,8 @@ export function App() {
                   }
                   questions={questions}
                   submittedAnswers={submittedAnswers}
+                  serverScore={serverResult?.score ?? null}
+                  serverTotal={serverResult?.totalQuestions ?? null}
                   onRetakeQuiz={handleRetakeQuiz}
                   onGenerateNewQuiz={handleGenerateNewQuiz}
                   isProctored={isProctoredQuiz}
