@@ -266,9 +266,27 @@ create policy "Admins manage restricted emails"
   using (private.is_admin())
   with check (private.is_admin());
 
--- Shared Quizzes Policies (creators & admins only — students use get_student_quiz / get_assigned_quizzes_for_student RPCs)
-drop policy if exists "Authenticated active users read active shared quizzes" on public.shared_quizzes;
-drop policy if exists "Creators and admins read shared quizzes" on public.shared_quizzes;
+-- Shared Quizzes & Quiz Attempts Policy Cleanup (re-runnable; flags any ALL policies via NOTICE)
+do $$
+declare
+  r record;
+begin
+  for r in
+    select tablename, policyname, cmd
+    from pg_policies
+    where schemaname = 'public'
+      and tablename in ('shared_quizzes', 'quiz_attempts')
+  loop
+    if r.cmd = 'ALL' then
+      raise notice 'Found ALL policy on public.%: % (kept intact — verify it does not grant student access)', r.tablename, r.policyname;
+    elsif r.tablename = 'shared_quizzes' and r.cmd = 'SELECT' then
+      execute format('drop policy if exists %I on public.shared_quizzes', r.policyname);
+    elsif r.tablename = 'quiz_attempts' and r.cmd in ('INSERT', 'UPDATE') then
+      execute format('drop policy if exists %I on public.quiz_attempts', r.policyname);
+    end if;
+  end loop;
+end $$;
+
 create policy "Creators and admins read shared quizzes"
   on public.shared_quizzes for select
   to authenticated

@@ -33,9 +33,28 @@ as $$
   );
 $$;
 
--- 2. Lock down direct SELECT on shared_quizzes so students cannot read answers
-drop policy if exists "Authenticated active users read active shared quizzes" on public.shared_quizzes;
-drop policy if exists "Creators and admins read shared quizzes" on public.shared_quizzes;
+-- 2. Dynamically drop permissive SELECT policies on shared_quizzes and INSERT/UPDATE
+--    policies on quiz_attempts regardless of their live names; flag any ALL policies via NOTICE.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select tablename, policyname, cmd
+    from pg_policies
+    where schemaname = 'public'
+      and tablename in ('shared_quizzes', 'quiz_attempts')
+  loop
+    if r.cmd = 'ALL' then
+      raise notice 'Found ALL policy on public.%: % (kept intact — verify it does not grant student access)', r.tablename, r.policyname;
+    elsif r.tablename = 'shared_quizzes' and r.cmd = 'SELECT' then
+      execute format('drop policy if exists %I on public.shared_quizzes', r.policyname);
+    elsif r.tablename = 'quiz_attempts' and r.cmd in ('INSERT', 'UPDATE') then
+      execute format('drop policy if exists %I on public.quiz_attempts', r.policyname);
+    end if;
+  end loop;
+end $$;
+
 create policy "Creators and admins read shared quizzes"
   on public.shared_quizzes for select
   to authenticated
@@ -65,7 +84,6 @@ create trigger trg_protect_quiz_attempt_columns
   for each row
   execute function private.protect_quiz_attempt_columns();
 
-drop policy if exists "Students insert own attempts" on public.quiz_attempts;
 create policy "Students insert own attempts"
   on public.quiz_attempts for insert
   to authenticated
@@ -74,7 +92,6 @@ create policy "Students insert own attempts"
     or current_setting('app.quiz_rpc', true) = '1'
   );
 
-drop policy if exists "Students update own active attempts or admin updates" on public.quiz_attempts;
 create policy "Students update own active attempts or admin updates"
   on public.quiz_attempts for update
   to authenticated
