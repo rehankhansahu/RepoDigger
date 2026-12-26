@@ -678,7 +678,7 @@ html[data-theme='dark'] .btn-admin-soft {
 .mentor-cards-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: 24px;
   align-items: stretch;
 }
 
@@ -688,12 +688,35 @@ html[data-theme='dark'] .btn-admin-soft {
   }
 }
 
-.mentor-demo-select {
-  min-width: 0;
+.mentor-home-card {
+  padding: 28px;
+  min-height: 260px;
+}
+
+.mentor-icon-lg {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mentor-card-cta {
   width: 100%;
+  min-height: 48px;
+  border-radius: 10px;
+  font-size: 0.95rem;
+}
+
+.mentor-email-chip {
+  max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
 }
 
 .portal-icon-user {

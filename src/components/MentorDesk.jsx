@@ -5,10 +5,8 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  FolderGit2,
   GraduationCap,
   History,
-  Link2,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -22,7 +20,6 @@ import { getQuizScheduleStatus } from '../utils/quizAccess.js';
 import {
   LiveQuizzesTab,
   QuizHistoryTab,
-  SharedQuizzesTab,
 } from './QuizManagementPanels.jsx';
 
 export const MENTOR_DEMO_REPOS = [
@@ -48,16 +45,15 @@ export function MentorDesk({
   dismissedIds = [],
   onDismissNotification,
 }) {
-  const [mentorView, setMentorView] = useState('home'); // 'home' | 'running' | 'history' | 'links'
+  const [mentorView, setMentorView] = useState('home'); // 'home' | 'running' | 'history'
   const [sharedQuizzes, setSharedQuizzes] = useState([]);
   const [attempts, setAttempts] = useState([]);
-  const [selectedDemoRepo, setSelectedDemoRepo] = useState(MENTOR_DEMO_REPOS[0].url);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
   useEffect(() => {
-    if (focusedView === 'running' || focusedView === 'history' || focusedView === 'links') {
+    if (focusedView === 'running' || focusedView === 'history') {
       setMentorView(focusedView);
     } else if (focusedAttemptId) {
       const target = attempts.find((a) => a.id === focusedAttemptId);
@@ -110,10 +106,38 @@ export function MentorDesk({
     }).length;
   }, [sharedQuizzes, attempts]);
 
+  const inProgressTotal = useMemo(
+    () => attempts.filter((a) => a.status === 'in_progress').length,
+    [attempts]
+  );
+
   const flaggedCount = useMemo(
     () => attempts.filter((a) => a.status === 'terminated_cheating' && !dismissedIds.includes(a.id)).length,
     [attempts, dismissedIds]
   );
+
+  const runningStatLine = useMemo(() => {
+    const parts = [];
+    if (inProgressTotal > 0) {
+      parts.push(`${inProgressTotal} ${inProgressTotal === 1 ? 'student' : 'students'} in progress`);
+    }
+    if (flaggedCount > 0) {
+      parts.push(`${flaggedCount} flagged`);
+    }
+    return parts.join(', ');
+  }, [inProgressTotal, flaggedCount]);
+
+  const historyStatLine = useMemo(() => {
+    if (attempts.length === 0) return '';
+    const latest = attempts.reduce((maxTs, a) => {
+      const ts = new Date(a.completed_at || a.started_at || 0).getTime();
+      return ts > maxTs ? ts : maxTs;
+    }, 0);
+    const datePart = latest
+      ? `, last on ${new Date(latest).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
+      : '';
+    return `${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'}${datePart}`;
+  }, [attempts]);
 
   return (
     <section
@@ -135,225 +159,163 @@ export function MentorDesk({
       )}
 
       {mentorView === 'home' ? (
-        <>
-          <div className="card portal-hero-mentor section-stack" style={{ gap: '18px' }}>
-            <div className="row-between">
-              <div>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                  <span className="badge badge-mentor">
-                    <GraduationCap size={13} />
-                    <span>Mentor Desk</span>
-                  </span>
-                  <span className="badge badge-neutral mono">{currentUser?.email}</span>
-                </div>
-                <h2 className="card-title" style={{ fontSize: '1.65rem', marginBottom: '4px' }}>
-                  Mentor Home
-                </h2>
-                <p className="card-subtitle" style={{ margin: 0 }}>
-                  Create quizzes, monitor students live and review results.
-                </p>
+        <div className="card portal-hero-mentor section-stack" style={{ gap: '24px' }}>
+          <div className="row-between" style={{ alignItems: 'flex-start' }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap', maxWidth: '100%' }}>
+                <span className="badge badge-mentor">
+                  <GraduationCap size={13} />
+                  <span>Mentor Desk</span>
+                </span>
+                <span className="badge badge-neutral mono mentor-email-chip" title={currentUser?.email || ''}>
+                  {currentUser?.email}
+                </span>
               </div>
-
-              <button type="button" className="btn btn-secondary btn-sm" onClick={loadMentorData} disabled={isLoading}>
-                <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
-                <span>Refresh</span>
-              </button>
+              <h2 className="card-title" style={{ fontSize: '1.65rem', marginBottom: '4px' }}>
+                Mentor Home
+              </h2>
+              <p className="card-subtitle" style={{ margin: 0 }}>
+                Create quizzes, monitor students live and review results.
+              </p>
             </div>
 
-            {/* Three Equal-Width Portal-Style Action Cards */}
-            <div className="mentor-cards-grid" data-testid="mentor-home-grid">
-              <div className="portal-card portal-card-user">
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '8px',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        color: 'var(--primary-600)',
-                        fontWeight: 700,
-                        fontSize: '1.02rem',
-                      }}
-                    >
-                      <span className="portal-icon-chip portal-icon-user">
-                        <Plus size={17} />
-                      </span>
-                      <span>Generate Quiz</span>
-                    </div>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Create a new quiz from a GitHub repository and share it with a link.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => onGoToGenerator?.('')}
-                  style={{ width: '100%', borderRadius: '9px' }}
-                >
-                  <span>Open Generator</span>
-                  <ArrowRight size={14} className="portal-arrow" />
-                </button>
-              </div>
-
-              <div className="portal-card portal-card-mentor">
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '8px',
-                      flexWrap: 'wrap',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        color: 'var(--success-text)',
-                        fontWeight: 700,
-                        fontSize: '1.02rem',
-                      }}
-                    >
-                      <span className="portal-icon-chip portal-icon-mentor">
-                        <Activity size={17} />
-                      </span>
-                      <span>Running Quizzes</span>
-                    </div>
-                    <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
-                      <span className="badge badge-blue">{runningCount} Live</span>
-                      {flaggedCount > 0 && (
-                        <span className="badge badge-hard">
-                          <ShieldAlert size={11} />
-                          <span>{flaggedCount} need action</span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Monitor students live, including anyone flagged for cheating.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-mentor-soft btn-sm"
-                  onClick={() => setMentorView('running')}
-                  style={{ width: '100%', borderRadius: '9px' }}
-                >
-                  <span>Monitor Live</span>
-                  <ArrowRight size={14} className="portal-arrow" />
-                </button>
-              </div>
-
-              <div className="portal-card portal-card-admin">
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '8px',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        color: 'var(--admin-600)',
-                        fontWeight: 700,
-                        fontSize: '1.02rem',
-                      }}
-                    >
-                      <span className="portal-icon-chip portal-icon-admin">
-                        <History size={17} />
-                      </span>
-                      <span>Quiz History</span>
-                    </div>
-                    <span className="badge badge-neutral">{attempts.length}</span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    Review all completed quizzes and every student&apos;s results.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-admin-soft btn-sm"
-                  onClick={() => setMentorView('history')}
-                  style={{ width: '100%', borderRadius: '9px' }}
-                >
-                  <span>View History</span>
-                  <ArrowRight size={14} className="portal-arrow" />
-                </button>
-              </div>
-            </div>
-
-            {/* Quick Demo Repositories */}
-            <div className="card-subtle" style={{ display: 'grid', gap: '8px' }}>
-              <label
-                htmlFor="mentor-demo-repo-select"
-                className="field-label"
-                style={{ justifyContent: 'flex-start', gap: '6px' }}
-              >
-                <FolderGit2 size={15} style={{ color: 'var(--primary-600)' }} />
-                <span>Quick Demo Repositories</span>
-              </label>
-              <div className="input-row">
-                <select
-                  id="mentor-demo-repo-select"
-                  className="select-input mono mentor-demo-select"
-                  value={selectedDemoRepo}
-                  onChange={(e) => setSelectedDemoRepo(e.target.value)}
-                >
-                  {MENTOR_DEMO_REPOS.map((repo) => (
-                    <option key={repo.url} value={repo.url}>
-                      {repo.label} — {repo.url}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ flexShrink: 0 }}
-                  onClick={() => onGoToGenerator?.(selectedDemoRepo)}
-                >
-                  <span>Start Demo Quiz</span>
-                  <ArrowRight size={15} />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Secondary link to My Quiz Links */}
-          <div className="card-subtle row-between">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Link2 size={16} style={{ color: 'var(--primary-600)' }} />
-              <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>
-                My Quiz Links ({sharedQuizzes.length})
-              </span>
-            </div>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => setMentorView('links')}
+              style={{ flexShrink: 0 }}
+              onClick={loadMentorData}
+              disabled={isLoading}
             >
-              <span>Manage My Quiz Links</span>
-              <ArrowRight size={14} />
+              <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
+              <span>Refresh</span>
             </button>
           </div>
-        </>
+
+          {/* Three Equal-Width, Equal-Height Portal-Style Action Cards */}
+          <div className="mentor-cards-grid" data-testid="mentor-home-grid">
+            <div className="portal-card portal-card-user mentor-home-card">
+              <div className="section-stack" style={{ gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      color: 'var(--primary-600)',
+                      fontWeight: 600,
+                      fontSize: '1.25rem',
+                    }}
+                  >
+                    <span className="mentor-icon-lg portal-icon-user">
+                      <Plus size={22} />
+                    </span>
+                    <span>Generate Quiz</span>
+                  </div>
+                </div>
+                <p style={{ margin: 0, fontSize: '1rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                  Create a new quiz from a GitHub repository and share it with a link.
+                </p>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                  Takes about a minute
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary mentor-card-cta"
+                onClick={() => onGoToGenerator?.('')}
+              >
+                <span>Open Generator</span>
+                <ArrowRight size={16} className="portal-arrow" />
+              </button>
+            </div>
+
+            <div className="portal-card portal-card-mentor mentor-home-card">
+              <div className="section-stack" style={{ gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      color: 'var(--success-text)',
+                      fontWeight: 600,
+                      fontSize: '1.25rem',
+                    }}
+                  >
+                    <span className="mentor-icon-lg portal-icon-mentor">
+                      <Activity size={22} />
+                    </span>
+                    <span>Running Quizzes</span>
+                  </div>
+                  <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
+                    <span className="badge badge-blue">{runningCount} Live</span>
+                    {flaggedCount > 0 && (
+                      <span className="badge badge-hard">
+                        <ShieldAlert size={11} />
+                        <span>{flaggedCount} need action</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <p style={{ margin: 0, fontSize: '1rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                  Monitor students live, including anyone flagged for cheating.
+                </p>
+                {runningStatLine && (
+                  <p style={{ margin: 0, fontSize: '0.84rem', color: flaggedCount > 0 ? 'var(--danger-text)' : 'var(--text-muted)', fontWeight: flaggedCount > 0 ? 600 : 400 }}>
+                    {runningStatLine}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-mentor mentor-card-cta"
+                onClick={() => setMentorView('running')}
+              >
+                <span>Monitor Live</span>
+                <ArrowRight size={16} className="portal-arrow" />
+              </button>
+            </div>
+
+            <div className="portal-card portal-card-admin mentor-home-card">
+              <div className="section-stack" style={{ gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      color: 'var(--admin-600)',
+                      fontWeight: 600,
+                      fontSize: '1.25rem',
+                    }}
+                  >
+                    <span className="mentor-icon-lg portal-icon-admin">
+                      <History size={22} />
+                    </span>
+                    <span>Quiz History</span>
+                  </div>
+                  <span className="badge badge-neutral" style={{ flexShrink: 0 }}>{attempts.length}</span>
+                </div>
+                <p style={{ margin: 0, fontSize: '1rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                  Review all completed quizzes and every student&apos;s results.
+                </p>
+                {historyStatLine && (
+                  <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                    {historyStatLine}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-admin mentor-card-cta"
+                onClick={() => setMentorView('history')}
+              >
+                <span>View History</span>
+                <ArrowRight size={16} className="portal-arrow" />
+              </button>
+            </div>
+          </div>
+        </div>
       ) : (
         <>
           <div className="row-between">
@@ -396,17 +358,6 @@ export function MentorDesk({
               initialAttemptId={focusedAttemptId}
               dismissedIds={dismissedIds}
               onDismissNotification={onDismissNotification}
-            />
-          )}
-
-          {mentorView === 'links' && (
-            <SharedQuizzesTab
-              sharedQuizzes={sharedQuizzes}
-              onGoToGenerator={() => onGoToGenerator?.('')}
-              onReload={loadMentorData}
-              onError={setError}
-              onToast={showToast}
-              title="My Quiz Links"
             />
           )}
         </>

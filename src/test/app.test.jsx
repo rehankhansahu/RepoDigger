@@ -690,6 +690,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       },
     ];
 
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaDemoKey');
     render(<App />);
 
     await waitFor(() => {
@@ -701,27 +702,20 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     expect(screen.queryByRole('button', { name: /Mentor Desk/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
 
-    // Secondary My Quiz Links shows published quiz
-    fireEvent.click(screen.getByRole('button', { name: /Manage My Quiz Links/i }));
+    // Running Quizzes shows published quiz with Copy Link & Close controls
+    fireEvent.click(screen.getByRole('button', { name: /Monitor Live/i }));
     expect(await screen.findByText('API Architecture Quiz')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Copy Link/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Close/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Back to Mentor Home/i }));
 
-    // Permanent demo repo dropdown includes all 3 repos and launches demo quiz
-    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaDemoKey');
-    const demoSelect = screen.getByLabelText(/Demo Repositories/i);
-    expect(demoSelect).toHaveValue('https://github.com/elementalsouls/Claude-BugHunter');
-    fireEvent.change(demoSelect, {
-      target: { value: 'https://github.com/mjmirza/app-store-compliance' },
-    });
-    expect(demoSelect).toHaveValue('https://github.com/mjmirza/app-store-compliance');
-    fireEvent.change(demoSelect, {
-      target: { value: 'https://github.com/cursor/plugins' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /Start Demo Quiz/i }));
+    // Repo URL step in Generate wizard still lists the 3 demo repositories dropdown
+    fireEvent.click(screen.getByRole('button', { name: /Open Generator/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Select GitHub Repository|Choose Quiz Mode|API Key Settings/i)).toBeInTheDocument();
+      expect(screen.getByText(/Select GitHub Repository/i)).toBeInTheDocument();
     });
+    expect(screen.getByLabelText(/Demo Repositories/i)).toBeInTheDocument();
   });
 
   it('grants Mentor Desk directly to any user who signs in via Mentor Desk intent without Admin approval', async () => {
@@ -746,8 +740,10 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
-      expect(screen.getByLabelText(/Demo Repositories/i)).toBeInTheDocument();
+      expect(screen.getByTestId('mentor-home-grid').querySelectorAll('.portal-card')).toHaveLength(3);
     });
+    expect(screen.queryByText(/Quick Demo Repositories/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/My Quiz Links/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
   });
 
@@ -1673,6 +1669,8 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     expect(screen.getByText('Running Quizzes')).toBeInTheDocument();
     expect(screen.getByText('Quiz History')).toBeInTheDocument();
     expect(screen.queryByText(/Select GitHub Repository/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Quick Demo Repositories/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/My Quiz Links/i)).not.toBeInTheDocument();
     const grid = screen.getByTestId('mentor-home-grid');
     expect(grid.querySelectorAll('.portal-card')).toHaveLength(3);
     expect(screen.getByRole('button', { name: /Open Generator/i })).toBeInTheDocument();

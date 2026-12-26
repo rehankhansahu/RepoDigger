@@ -683,6 +683,45 @@ export function AttemptsMonitorTab({
             </div>
 
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {(() => {
+                const linkedQuiz = sharedQuizzes.find((q) => q.id === selectedAttempt.quiz_id);
+                if (!linkedQuiz) return null;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={async () => {
+                        const url = buildSharedQuizUrl(linkedQuiz.id);
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          onToast?.('Quiz link copied!');
+                        } catch {
+                          onToast?.(`Quiz link: ${url}`);
+                        }
+                      }}
+                    >
+                      <Copy size={14} />
+                      <span>Copy Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={async () => {
+                        try {
+                          await toggleSharedQuizActive(linkedQuiz.id, !linkedQuiz.is_active);
+                          onToast?.(!linkedQuiz.is_active ? 'Quiz reopened.' : 'Quiz closed.');
+                          await onReload?.();
+                        } catch (err) {
+                          onError?.(err?.message || 'Failed to update quiz status.');
+                        }
+                      }}
+                    >
+                      <span>{linkedQuiz.is_active ? 'Close' : 'Reopen'}</span>
+                    </button>
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -1073,6 +1112,8 @@ export function LiveQuizzesTab({
   onDismissNotification,
 }) {
   const [expandedQuizId, setExpandedQuizId] = useState('');
+  const [showClosedQuizzes, setShowClosedQuizzes] = useState(false);
+  const [copiedQuizId, setCopiedQuizId] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busyId, setBusyId] = useState('');
   const [notesById, setNotesById] = useState({});
@@ -1088,6 +1129,42 @@ export function LiveQuizzesTab({
   }, [sharedQuizzes, attempts, nowMs]);
 
   const liveQuizIds = useMemo(() => new Set(liveQuizzes.map((q) => q.id)), [liveQuizzes]);
+  const closedQuizzes = useMemo(
+    () => sharedQuizzes.filter((q) => !liveQuizIds.has(q.id)),
+    [sharedQuizzes, liveQuizIds]
+  );
+
+  const handleCopyLink = async (quizId) => {
+    const url = buildSharedQuizUrl(quizId);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedQuizId(quizId);
+      setTimeout(() => setCopiedQuizId(''), 2000);
+      onToast?.('Quiz link copied!');
+    } catch {
+      onToast?.(`Quiz link: ${url}`);
+    }
+  };
+
+  const handleToggleOpenClose = async (qz) => {
+    try {
+      await toggleSharedQuizActive(qz.id, !qz.is_active);
+      onToast?.(!qz.is_active ? 'Quiz reopened.' : 'Quiz closed.');
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Failed to update quiz status.');
+    }
+  };
+
+  const handleDeleteQuizItem = async (quizId) => {
+    try {
+      await deleteSharedQuiz(quizId);
+      onToast?.('Quiz deleted.');
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Failed to delete quiz.');
+    }
+  };
   const flaggedAttempts = useMemo(
     () =>
       attempts.filter(
@@ -1337,6 +1414,21 @@ export function LiveQuizzesTab({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
+                      onClick={() => handleCopyLink(qz.id)}
+                    >
+                      {copiedQuizId === qz.id ? <Check size={14} /> : <Copy size={14} />}
+                      <span>{copiedQuizId === qz.id ? 'Copied!' : 'Copy Link'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleToggleOpenClose(qz)}
+                    >
+                      <span>{qz.is_active ? 'Close' : 'Reopen'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
                       onClick={() => {
                         const slug = (qz.title || 'quiz').replace(/[^a-zA-Z0-9_-]+/g, '-');
                         downloadTextFile(
@@ -1355,6 +1447,14 @@ export function LiveQuizzesTab({
                     >
                       <Eye size={14} />
                       <span>{isExpanded ? 'Hide Students' : 'View Live Table'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline btn-sm"
+                      onClick={() => handleDeleteQuizItem(qz.id)}
+                      title="Delete quiz"
+                    >
+                      <Trash2 size={14} />
                     </button>
                   </div>
                 </div>
@@ -1547,6 +1647,62 @@ export function LiveQuizzesTab({
         </div>
       )}
       </div>
+
+      {closedQuizzes.length > 0 && (
+        <div className="card section-stack">
+          <div className="row-between">
+            <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
+              Closed Quizzes ({closedQuizzes.length})
+            </h3>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowClosedQuizzes((prev) => !prev)}
+            >
+              <span>{showClosedQuizzes ? 'Hide' : 'Show'}</span>
+            </button>
+          </div>
+          {showClosedQuizzes && (
+            <div className="admin-list">
+              {closedQuizzes.map((qz) => (
+                <div key={`closed-${qz.id}`} className="review-item row-between">
+                  <div>
+                    <div style={{ fontWeight: 700 }}>{formatQuizDisplayTitle(qz)}</div>
+                    <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {qz.repo_full_name} · {qz.is_active ? 'Ended' : 'Closed'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleCopyLink(qz.id)}
+                    >
+                      {copiedQuizId === qz.id ? <Check size={14} /> : <Copy size={14} />}
+                      <span>{copiedQuizId === qz.id ? 'Copied!' : 'Copy Link'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleToggleOpenClose(qz)}
+                    >
+                      <span>{qz.is_active ? 'Close' : 'Reopen'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline btn-sm"
+                      onClick={() => handleDeleteQuizItem(qz.id)}
+                      title="Delete quiz"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1871,6 +2027,45 @@ export function QuizHistoryTab({
               </div>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {(() => {
+                const linkedQuiz = sharedQuizzes.find((q) => q.id === selectedAttempt.quiz_id);
+                if (!linkedQuiz) return null;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={async () => {
+                        const url = buildSharedQuizUrl(linkedQuiz.id);
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          onToast?.('Quiz link copied!');
+                        } catch {
+                          onToast?.(`Quiz link: ${url}`);
+                        }
+                      }}
+                    >
+                      <Copy size={14} />
+                      <span>Copy Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={async () => {
+                        try {
+                          await toggleSharedQuizActive(linkedQuiz.id, !linkedQuiz.is_active);
+                          onToast?.(!linkedQuiz.is_active ? 'Quiz reopened.' : 'Quiz closed.');
+                          await onReload?.();
+                        } catch (err) {
+                          onError?.(err?.message || 'Failed to update quiz status.');
+                        }
+                      }}
+                    >
+                      <span>{linkedQuiz.is_active ? 'Close' : 'Reopen'}</span>
+                    </button>
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
