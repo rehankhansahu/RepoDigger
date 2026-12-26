@@ -668,12 +668,20 @@ export async function warnAndContinueAttempt(
   return data;
 }
 
+let realtimeChannelSeq = 0;
+
+function nextChannelName(base) {
+  realtimeChannelSeq += 1;
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${base}-${realtimeChannelSeq}-${rand}`;
+}
+
 export function subscribeAttemptUpdates(attemptId, onAttemptUpdate) {
   const supabase = getSupabase();
   if (!supabase || !attemptId) return () => {};
 
   const channel = supabase
-    .channel(`attempt-watch-${attemptId}`)
+    .channel(nextChannelName(`attempt-watch-${attemptId}`))
     .on(
       'postgres_changes',
       { event: 'UPDATE', schema: 'public', table: 'quiz_attempts', filter: `id=eq.${attemptId}` },
@@ -682,11 +690,16 @@ export function subscribeAttemptUpdates(attemptId, onAttemptUpdate) {
           onAttemptUpdate?.(payload.new);
         }
       }
-    )
-    .subscribe();
+    );
+
+  channel.subscribe();
 
   return () => {
-    supabase.removeChannel(channel);
+    try {
+      supabase.removeChannel(channel);
+    } catch {
+      // Ignore cleanup errors
+    }
   };
 }
 
@@ -709,12 +722,12 @@ export async function fetchAllQuizAttempts({ quizIds = null } = {}) {
   return data || [];
 }
 
-export function subscribeAdminUpdates({ onAttemptChange, onProfileChange }) {
+export function subscribeAdminUpdates({ onAttemptChange, onProfileChange } = {}) {
   const supabase = getSupabase();
   if (!supabase) return () => {};
 
   const channel = supabase
-    .channel('admin-realtime-monitor')
+    .channel(nextChannelName('admin-realtime-monitor'))
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'quiz_attempts' },
@@ -724,11 +737,16 @@ export function subscribeAdminUpdates({ onAttemptChange, onProfileChange }) {
       'postgres_changes',
       { event: '*', schema: 'public', table: 'profiles' },
       (payload) => onProfileChange?.(payload)
-    )
-    .subscribe();
+    );
+
+  channel.subscribe();
 
   return () => {
-    supabase.removeChannel(channel);
+    try {
+      supabase.removeChannel(channel);
+    } catch {
+      // Ignore cleanup errors
+    }
   };
 }
 
@@ -771,7 +789,7 @@ export function subscribeAppSettings(onSettingsChange) {
   if (!supabase) return () => {};
 
   const channel = supabase
-    .channel('global-app-settings')
+    .channel(nextChannelName('global-app-settings'))
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'app_settings', filter: 'id=eq.global' },
@@ -780,10 +798,15 @@ export function subscribeAppSettings(onSettingsChange) {
           onSettingsChange?.(payload.new);
         }
       }
-    )
-    .subscribe();
+    );
+
+  channel.subscribe();
 
   return () => {
-    supabase.removeChannel(channel);
+    try {
+      supabase.removeChannel(channel);
+    } catch {
+      // Ignore cleanup errors
+    }
   };
 }

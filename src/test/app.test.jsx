@@ -5,6 +5,7 @@ import { QuizStep } from '../components/QuizStep.jsx';
 import { QuizStatsSidebar } from '../components/QuizStatsSidebar.jsx';
 import { ResultsStep } from '../components/ResultsStep.jsx';
 import { ShareQuizPanel } from '../components/ShareQuizPanel.jsx';
+import { ErrorBoundary } from '../components/ErrorBoundary.jsx';
 import {
   AttemptsMonitorTab,
   LiveAlertsPanel,
@@ -1625,5 +1626,20 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     expect(warnBtn).toBeDisabled();
     expect(screen.getByRole('button', { name: /Submit for Student/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Allow Retake/i })).toBeEnabled();
+  });
+
+  it('ErrorBoundary renders bilingual fallback with Reload button when a child throws', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    function BrokenChild() {
+      throw new Error('Boom');
+    }
+    render(
+      <ErrorBoundary>
+        <BrokenChild />
+      </ErrorBoundary>
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(/Something went wrong \/ Kuch masla aa gaya/i);
+    expect(screen.getByRole('button', { name: /Reload/i })).toBeInTheDocument();
+    spy.mockRestore();
   });
 });
