@@ -675,6 +675,27 @@ html[data-theme='dark'] .btn-admin-soft {
   flex-shrink: 0;
 }
 
+.mentor-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+@media (max-width: 800px) {
+  .mentor-cards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mentor-demo-select {
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .portal-icon-user {
   background: var(--primary-50);
   color: var(--primary-600);

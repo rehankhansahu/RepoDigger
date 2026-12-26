@@ -1457,8 +1457,8 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     expect(screen.getByText('Running Quizzes')).toBeInTheDocument();
     expect(screen.getByText('Quiz History')).toBeInTheDocument();
 
-    // Clicking Generate Quiz opens wizard without student banner
-    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    // Clicking Open Generator opens wizard without student banner
+    fireEvent.click(screen.getByRole('button', { name: /Open Generator/i }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Back to Mentor Home/i })).toBeInTheDocument();
     });
@@ -1673,9 +1673,13 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     expect(screen.getByText('Running Quizzes')).toBeInTheDocument();
     expect(screen.getByText('Quiz History')).toBeInTheDocument();
     expect(screen.queryByText(/Select GitHub Repository/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/API Key Settings/i)).not.toBeInTheDocument();
+    const grid = screen.getByTestId('mentor-home-grid');
+    expect(grid.querySelectorAll('.portal-card')).toHaveLength(3);
+    expect(screen.getByRole('button', { name: /Open Generator/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Monitor Live/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /View History/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Open Generator/i }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Back to Mentor Home/i })).toBeInTheDocument();
       expect(screen.getByText(/Select GitHub Repository/i)).toBeInTheDocument();

@@ -116,7 +116,10 @@ export function MentorDesk({
   );
 
   return (
-    <section className="section-stack">
+    <section
+      className="section-stack"
+      style={{ maxWidth: '1100px', width: '100%', margin: '0 auto' }}
+    >
       {error && (
         <div className="alert alert-danger" role="alert">
           <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -133,8 +136,8 @@ export function MentorDesk({
 
       {mentorView === 'home' ? (
         <>
-          <div className="card portal-hero-mentor">
-            <div className="row-between" style={{ marginBottom: '16px' }}>
+          <div className="card portal-hero-mentor section-stack" style={{ gap: '18px' }}>
+            <div className="row-between">
               <div>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
                   <span className="badge badge-mentor">
@@ -143,7 +146,12 @@ export function MentorDesk({
                   </span>
                   <span className="badge badge-neutral mono">{currentUser?.email}</span>
                 </div>
-                <h2 className="card-title">Mentor Home</h2>
+                <h2 className="card-title" style={{ fontSize: '1.65rem', marginBottom: '4px' }}>
+                  Mentor Home
+                </h2>
+                <p className="card-subtitle" style={{ margin: 0 }}>
+                  Create quizzes, monitor students live and review results.
+                </p>
               </div>
 
               <button type="button" className="btn btn-secondary btn-sm" onClick={loadMentorData} disabled={isLoading}>
@@ -152,83 +160,148 @@ export function MentorDesk({
               </button>
             </div>
 
-            {/* Three Primary Mentor Home Cards */}
-            <div className="portal-grid">
-              <button
-                type="button"
-                className="portal-card"
-                style={{ textAlign: 'left', cursor: 'pointer' }}
-                onClick={() => onGoToGenerator?.('')}
-              >
-                <div className="portal-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Plus size={18} style={{ color: 'var(--primary-600)' }} />
-                  <span>Generate Quiz</span>
+            {/* Three Equal-Width Portal-Style Action Cards */}
+            <div className="mentor-cards-grid" data-testid="mentor-home-grid">
+              <div className="portal-card portal-card-user">
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      marginBottom: '8px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        color: 'var(--primary-600)',
+                        fontWeight: 700,
+                        fontSize: '1.02rem',
+                      }}
+                    >
+                      <span className="portal-icon-chip portal-icon-user">
+                        <Plus size={17} />
+                      </span>
+                      <span>Generate Quiz</span>
+                    </div>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Create a new quiz from a GitHub repository and share it with a link.
+                  </p>
                 </div>
-                <p className="portal-card-desc">
-                  Create a new quiz from a GitHub repository and share it with a link.
-                </p>
-                <span className="btn btn-mentor btn-sm" style={{ marginTop: 'auto', width: 'fit-content' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onGoToGenerator?.('')}
+                  style={{ width: '100%', borderRadius: '9px' }}
+                >
                   <span>Open Generator</span>
-                  <ArrowRight size={14} />
-                </span>
-              </button>
+                  <ArrowRight size={14} className="portal-arrow" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                className="portal-card"
-                style={{ textAlign: 'left', cursor: 'pointer' }}
-                onClick={() => setMentorView('running')}
-              >
-                <div className="portal-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <Activity size={18} style={{ color: 'var(--primary-600)' }} />
-                  <span>Running Quizzes</span>
-                  <span className="badge badge-blue">{runningCount} Live</span>
-                  {flaggedCount > 0 && (
-                    <span className="badge badge-hard">
-                      <ShieldAlert size={12} />
-                      <span>{flaggedCount} Flagged</span>
-                    </span>
-                  )}
+              <div className="portal-card portal-card-mentor">
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      marginBottom: '8px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        color: 'var(--success-text)',
+                        fontWeight: 700,
+                        fontSize: '1.02rem',
+                      }}
+                    >
+                      <span className="portal-icon-chip portal-icon-mentor">
+                        <Activity size={17} />
+                      </span>
+                      <span>Running Quizzes</span>
+                    </div>
+                    <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <span className="badge badge-blue">{runningCount} Live</span>
+                      {flaggedCount > 0 && (
+                        <span className="badge badge-hard">
+                          <ShieldAlert size={11} />
+                          <span>{flaggedCount} need action</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Monitor students live, including anyone flagged for cheating.
+                  </p>
                 </div>
-                <p className="portal-card-desc">
-                  Monitor students live, including anyone flagged for cheating.
-                </p>
-                <span className="btn btn-secondary btn-sm" style={{ marginTop: 'auto', width: 'fit-content' }}>
+                <button
+                  type="button"
+                  className="btn btn-mentor-soft btn-sm"
+                  onClick={() => setMentorView('running')}
+                  style={{ width: '100%', borderRadius: '9px' }}
+                >
                   <span>Monitor Live</span>
-                  <ArrowRight size={14} />
-                </span>
-              </button>
+                  <ArrowRight size={14} className="portal-arrow" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                className="portal-card"
-                style={{ textAlign: 'left', cursor: 'pointer' }}
-                onClick={() => setMentorView('history')}
-              >
-                <div className="portal-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <History size={18} style={{ color: 'var(--primary-600)' }} />
-                  <span>Quiz History</span>
-                  <span className="badge badge-neutral">{attempts.length}</span>
+              <div className="portal-card portal-card-admin">
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      marginBottom: '8px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        color: 'var(--admin-600)',
+                        fontWeight: 700,
+                        fontSize: '1.02rem',
+                      }}
+                    >
+                      <span className="portal-icon-chip portal-icon-admin">
+                        <History size={17} />
+                      </span>
+                      <span>Quiz History</span>
+                    </div>
+                    <span className="badge badge-neutral">{attempts.length}</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    Review all completed quizzes and every student&apos;s results.
+                  </p>
                 </div>
-                <p className="portal-card-desc">
-                  Review all completed quizzes and every student&apos;s results.
-                </p>
-                <span className="btn btn-secondary btn-sm" style={{ marginTop: 'auto', width: 'fit-content' }}>
+                <button
+                  type="button"
+                  className="btn btn-admin-soft btn-sm"
+                  onClick={() => setMentorView('history')}
+                  style={{ width: '100%', borderRadius: '9px' }}
+                >
                   <span>View History</span>
-                  <ArrowRight size={14} />
-                </span>
-              </button>
+                  <ArrowRight size={14} className="portal-arrow" />
+                </button>
+              </div>
             </div>
 
             {/* Quick Demo Repositories */}
-            <div
-              className="card-subtle"
-              style={{
-                marginTop: '16px',
-                display: 'grid',
-                gap: '8px',
-              }}
-            >
+            <div className="card-subtle" style={{ display: 'grid', gap: '8px' }}>
               <label
                 htmlFor="mentor-demo-repo-select"
                 className="field-label"
@@ -240,7 +313,7 @@ export function MentorDesk({
               <div className="input-row">
                 <select
                   id="mentor-demo-repo-select"
-                  className="select-input mono"
+                  className="select-input mono mentor-demo-select"
                   value={selectedDemoRepo}
                   onChange={(e) => setSelectedDemoRepo(e.target.value)}
                 >
@@ -253,6 +326,7 @@ export function MentorDesk({
                 <button
                   type="button"
                   className="btn btn-primary"
+                  style={{ flexShrink: 0 }}
                   onClick={() => onGoToGenerator?.(selectedDemoRepo)}
                 >
                   <span>Start Demo Quiz</span>
