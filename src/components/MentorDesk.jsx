@@ -160,9 +160,9 @@ export function MentorDesk({
 
       {mentorView === 'home' ? (
         <div className="card portal-hero-mentor section-stack" style={{ gap: '24px' }}>
-          <div className="row-between" style={{ alignItems: 'flex-start' }}>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap', maxWidth: '100%' }}>
+          <div className="mentor-home-header">
+            <div style={{ minWidth: 0, maxWidth: '100%' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap', maxWidth: '100%' }}>
                 <span className="badge badge-mentor">
                   <GraduationCap size={13} />
                   <span>Mentor Desk</span>
@@ -181,8 +181,7 @@ export function MentorDesk({
 
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
-              style={{ flexShrink: 0 }}
+              className="btn btn-secondary btn-sm mentor-home-refresh"
               onClick={loadMentorData}
               disabled={isLoading}
             >

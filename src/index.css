@@ -719,6 +719,32 @@ html[data-theme='dark'] .btn-admin-soft {
   vertical-align: middle;
 }
 
+.mentor-home-header {
+  position: relative;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 96px;
+}
+
+.mentor-home-refresh {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+@media (max-width: 600px) {
+  .mentor-home-header {
+    padding: 0;
+    gap: 10px;
+  }
+
+  .mentor-home-refresh {
+    position: static;
+  }
+}
+
 .portal-icon-user {
   background: var(--primary-50);
   color: var(--primary-600);
