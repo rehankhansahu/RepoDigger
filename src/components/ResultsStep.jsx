@@ -80,6 +80,8 @@ export function ResultsStep({
   submittedAnswers,
   serverScore = null,
   serverTotal = null,
+  submittedByAdmin = false,
+  adminNote = '',
   onRetakeQuiz,
   onGenerateNewQuiz,
   isProctored = false,
@@ -127,6 +129,14 @@ export function ResultsStep({
   return (
     <section className="card">
       <div className="section-stack">
+        {submittedByAdmin && (
+          <div className="alert alert-warning" role="status">
+            <span>
+              <strong>{t(language, 'shared.submittedByAdminTitle')}:</strong>{' '}
+              {adminNote || t(language, 'shared.submittedByAdminMsg')}
+            </span>
+          </div>
+        )}
         <div className="score-hero">
           <div>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', opacity: 0.9, fontSize: '0.9rem', fontWeight: 600 }}>

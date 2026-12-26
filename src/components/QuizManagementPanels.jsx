@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarClock,
   Check,
   CheckCircle2,
   Clock,
@@ -12,18 +13,27 @@ import {
   Mail,
   Plus,
   RotateCcw,
+  Send,
   ShieldAlert,
   Trash2,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
 import {
+  adminSubmitAttempt,
   buildSharedQuizUrl,
   deleteQuizAttempt,
   deleteSharedQuiz,
   toggleSharedQuizActive,
   warnAndContinueAttempt,
 } from '../services/supabaseClient.js';
+import {
+  formatLocalDateTime,
+  formatRemainingClock,
+  getQuizScheduleStatus,
+  getRemainingAttemptMs,
+} from '../utils/quizAccess.js';
 
 export function buildAttemptReportText(attempt, questions = []) {
   const qs = Array.isArray(questions) ? questions : [];
@@ -44,6 +54,18 @@ export function buildAttemptReportText(attempt, questions = []) {
 
   if (attempt?.violation_reason) {
     lines.push(`Violation      : ${attempt.violation_reason}`);
+  }
+  if (Number(attempt?.warning_count || 0) > 0) {
+    lines.push(`Warning Count  : ${attempt.warning_count}`);
+  }
+  if (attempt?.resolution) {
+    lines.push(`Resolution     : ${attempt.resolution}`);
+  }
+  if (attempt?.admin_note) {
+    lines.push(`Admin Note     : ${attempt.admin_note}`);
+  }
+  if (attempt?.resolved_by) {
+    lines.push(`Resolved By    : ${attempt.resolved_by}`);
   }
 
   lines.push(
@@ -101,11 +123,146 @@ export function formatDateTime(iso) {
   }
 }
 
-function formatRemainingClock(ms) {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+export function LiveAlertsPanel({
+  attempts = [],
+  sharedQuizzes = [],
+  onReload,
+  onError,
+  onToast,
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [notesById, setNotesById] = useState({});
+  const [busyId, setBusyId] = useState('');
+
+  const activeAlerts = useMemo(
+    () => attempts.filter((a) => a.status === 'terminated_cheating'),
+    [attempts]
+  );
+
+  useEffect(() => {
+    if (activeAlerts.length === 0) return undefined;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activeAlerts.length]);
+
+  if (activeAlerts.length === 0) return null;
+
+  const resolveQuiz = (attempt) => sharedQuizzes.find((q) => q.id === attempt?.quiz_id) || null;
+
+  const handleWarn = async (attempt) => {
+    setBusyId(attempt.id);
+    try {
+      const note = (notesById[attempt.id] || '').trim();
+      await warnAndContinueAttempt(attempt.id, { note });
+      onToast?.(`Warning sent to ${attempt.user_name || attempt.user_email}. Quiz resumed.`);
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Could not warn and resume attempt.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSubmit = async (attempt) => {
+    setBusyId(attempt.id);
+    try {
+      const note = (notesById[attempt.id] || '').trim();
+      await adminSubmitAttempt(attempt.id, note);
+      onToast?.(`Attempt submitted for ${attempt.user_name || attempt.user_email}.`);
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Could not submit attempt.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  return (
+    <section
+      className="card section-stack"
+      style={{ borderColor: 'var(--danger-border)', background: 'var(--danger-bg)' }}
+      role="alert"
+      aria-label="Live Cheating Alerts"
+    >
+      <div className="row-between">
+        <h3 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 700, color: 'var(--danger-text)', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+          <ShieldAlert size={17} />
+          <span>Live Alerts ({activeAlerts.length})</span>
+        </h3>
+        <span className="badge badge-hard">Action Required</span>
+      </div>
+
+      <div className="admin-list">
+        {activeAlerts.map((a) => {
+          const remainingMs = getRemainingAttemptMs(a, nowMs, resolveQuiz(a));
+          const canWarn = remainingMs === null || remainingMs > 0;
+          return (
+            <div key={a.id} className="review-item" style={{ background: 'var(--bg-surface)' }}>
+              <div className="row-between">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
+                    {a.user_name || a.user_email}{' '}
+                    <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      ({a.user_email})
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                    Quiz: <strong>{a.quiz_title || a.repo_full_name}</strong> · Violated{' '}
+                    {formatDateTime(a.violated_at || a.completed_at)}
+                  </div>
+                  <div style={{ fontSize: '0.83rem', color: 'var(--danger-text)', fontWeight: 600, marginTop: '2px' }}>
+                    Reason: {a.violation_reason || 'Suspicious activity detected'}
+                  </div>
+                </div>
+                {remainingMs !== null && (
+                  <span className={`badge mono ${remainingMs > 0 ? 'badge-medium' : 'badge-neutral'}`}>
+                    <Clock size={12} />
+                    <span>
+                      {remainingMs > 0
+                        ? `Time left in background: ${formatRemainingClock(remainingMs)}`
+                        : 'Background Time Expired'}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              <div className="input-row" style={{ marginTop: '6px' }}>
+                <input
+                  type="text"
+                  className="text-input"
+                  placeholder="Optional admin/mentor note..."
+                  value={notesById[a.id] || ''}
+                  onChange={(e) => setNotesById((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                  aria-label={`Admin note for ${a.user_email}`}
+                />
+                {canWarn && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={busyId === a.id}
+                    onClick={() => handleWarn(a)}
+                  >
+                    <RotateCcw size={14} />
+                    <span>Warn &amp; Continue</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-danger-outline btn-sm"
+                  disabled={busyId === a.id}
+                  onClick={() => handleSubmit(a)}
+                >
+                  <Send size={14} />
+                  <span>Submit for student</span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 export function AttemptsMonitorTab({
@@ -121,6 +278,8 @@ export function AttemptsMonitorTab({
   const [viewingAttempt, setViewingAttempt] = useState(null);
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [resumingAttemptId, setResumingAttemptId] = useState('');
+  const [submittingAttemptId, setSubmittingAttemptId] = useState('');
+  const [notesById, setNotesById] = useState({});
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const cheatingAttempts = useMemo(
@@ -135,13 +294,10 @@ export function AttemptsMonitorTab({
     return () => clearInterval(id);
   }, [cheatingAttempts.length]);
 
-  const getRemainingAttemptMs = useCallback(
+  const getAttemptRemaining = useCallback(
     (attempt) => {
-      const linkedQuiz = sharedQuizzes.find((q) => q.id === attempt?.quiz_id);
-      const limitMins = Number(attempt?.time_limit_minutes || linkedQuiz?.time_limit_minutes || 0);
-      if (!limitMins || limitMins <= 0 || !attempt?.started_at) return null;
-      const deadlineMs = new Date(attempt.started_at).getTime() + limitMins * 60_000;
-      return Math.max(0, deadlineMs - nowMs);
+      const linkedQuiz = sharedQuizzes.find((q) => q.id === attempt?.quiz_id) || null;
+      return getRemainingAttemptMs(attempt, nowMs, linkedQuiz);
     },
     [sharedQuizzes, nowMs]
   );
@@ -195,9 +351,12 @@ export function AttemptsMonitorTab({
   const handleWarnAndContinue = async (attempt) => {
     setResumingAttemptId(attempt.id);
     try {
+      const customNote = (notesById[attempt.id] || '').trim();
       await warnAndContinueAttempt(attempt.id, {
-        warningMessage: `Final Warning from Super Admin: Resume "${attempt.quiz_title || 'Quiz'}" with your remaining time. Any further violation will permanently lock this attempt.`,
-        existingEvents: attempt.violation_events,
+        warningMessage:
+          customNote ||
+          `Final Warning from Super Admin: Resume "${attempt.quiz_title || 'Quiz'}" with your remaining time. Any further violation will permanently lock this attempt.`,
+        note: customNote,
       });
       onToast?.(`Warning sent — ${attempt.user_name || attempt.user_email} can now continue from remaining time.`);
       await onReload?.();
@@ -205,6 +364,20 @@ export function AttemptsMonitorTab({
       onError?.(err?.message || 'Could not resume attempt.');
     } finally {
       setResumingAttemptId('');
+    }
+  };
+
+  const handleAdminSubmit = async (attempt) => {
+    setSubmittingAttemptId(attempt.id);
+    try {
+      const customNote = (notesById[attempt.id] || '').trim();
+      await adminSubmitAttempt(attempt.id, customNote);
+      onToast?.(`Quiz submitted for ${attempt.user_name || attempt.user_email}.`);
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Could not submit attempt.');
+    } finally {
+      setSubmittingAttemptId('');
     }
   };
 
@@ -244,7 +417,7 @@ export function AttemptsMonitorTab({
           {filteredAttempts.map((a) => {
             const isCheating = a.status === 'terminated_cheating';
             const isCompleted = a.status === 'completed';
-            const remainingMs = isCheating ? getRemainingAttemptMs(a) : null;
+            const remainingMs = isCheating ? getAttemptRemaining(a) : null;
             const canContinueWithWarning =
               isCheating && canWarnResume && (remainingMs === null || remainingMs > 0);
 
@@ -311,8 +484,8 @@ export function AttemptsMonitorTab({
                       <ShieldAlert size={15} />
                       <span>Violation: {a.violation_reason || 'Suspicious activity / tab switch detected'}</span>
                     </div>
-                    {remainingMs !== null && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {remainingMs !== null && (
                         <span className={`badge mono ${remainingMs > 0 ? 'badge-medium' : 'badge-neutral'}`}>
                           <Clock size={12} />
                           <span>
@@ -321,8 +494,29 @@ export function AttemptsMonitorTab({
                               : 'Background Time Expired'}
                           </span>
                         </span>
-                      </div>
+                      )}
+                      {Number(a.warning_count || 0) > 0 && (
+                        <span className="badge badge-neutral">Warnings: {a.warning_count}</span>
+                      )}
+                    </div>
+                    {canWarnResume && (
+                      <input
+                        type="text"
+                        className="text-input"
+                        placeholder="Optional note for student..."
+                        value={notesById[a.id] || ''}
+                        onChange={(e) => setNotesById((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                        aria-label={`Note for ${a.user_email}`}
+                      />
                     )}
+                  </div>
+                )}
+
+                {!isCheating && (Number(a.warning_count || 0) > 0 || a.resolution || a.admin_note) && (
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    {Number(a.warning_count || 0) > 0 && <span className="badge badge-neutral">Warnings: {a.warning_count}</span>}
+                    {a.resolution && <span className="badge badge-blue">{a.resolution}</span>}
+                    {a.admin_note && <span>Note: {a.admin_note}</span>}
                   </div>
                 )}
 
@@ -338,6 +532,20 @@ export function AttemptsMonitorTab({
                       <RotateCcw size={14} />
                       <span>
                         {resumingAttemptId === a.id ? 'Resuming...' : 'Warn & Continue Quiz'}
+                      </span>
+                    </button>
+                  )}
+                  {isCheating && canWarnResume && (
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline btn-sm"
+                      disabled={submittingAttemptId === a.id}
+                      onClick={() => handleAdminSubmit(a)}
+                      title="Finalize and submit attempt with saved answers"
+                    >
+                      <Send size={14} />
+                      <span>
+                        {submittingAttemptId === a.id ? 'Submitting...' : 'Submit for student'}
                       </span>
                     </button>
                   )}
@@ -601,6 +809,26 @@ export function SharedQuizzesTab({
           {sharedQuizzes.map((qz) => {
             const url = buildSharedQuizUrl(qz.id);
             const qCount = Array.isArray(qz.questions) ? qz.questions.length : 0;
+            const accessMode = qz.access_mode || (qz.assigned_emails?.length ? 'specific' : 'everyone');
+            const schedStatus = getQuizScheduleStatus(qz);
+            const schedBadgeClass =
+              schedStatus === 'live'
+                ? 'badge-easy'
+                : schedStatus === 'not_started'
+                  ? 'badge-medium'
+                  : schedStatus === 'ended' || schedStatus === 'closed'
+                    ? 'badge-hard'
+                    : 'badge-neutral';
+            const schedLabel =
+              schedStatus === 'live'
+                ? 'Live'
+                : schedStatus === 'not_started'
+                  ? 'Not Started'
+                  : schedStatus === 'ended'
+                    ? 'Ended'
+                    : schedStatus === 'closed'
+                      ? 'Closed'
+                      : 'No Schedule';
             return (
               <div key={qz.id} className="review-item">
                 <div className="row-between">
@@ -618,14 +846,28 @@ export function SharedQuizzesTab({
                       <span>{qz.title}</span>
                       <span className="badge badge-blue">{qCount} Qs</span>
                       <span className="badge badge-neutral">
+                        <Users size={12} />
+                        <span>
+                          {accessMode === 'specific'
+                            ? `${qz.assigned_emails?.length || 0} student${qz.assigned_emails?.length === 1 ? '' : 's'}`
+                            : 'Everyone'}
+                        </span>
+                      </span>
+                      <span className={`badge ${schedBadgeClass}`}>
+                        <CalendarClock size={12} />
+                        <span>{schedLabel}</span>
+                      </span>
+                      <span className="badge badge-neutral">
                         <Clock size={12} />
                         <span>{qz.time_limit_minutes ? `${qz.time_limit_minutes} min` : 'Full Time'}</span>
                       </span>
                       {qz.strict_proctoring && <span className="badge badge-hard">Anti-Cheat ON</span>}
-                      <span className={`badge ${qz.is_active ? 'badge-easy' : 'badge-neutral'}`}>
-                        {qz.is_active ? 'Open' : 'Closed'}
-                      </span>
                     </div>
+                    {qz.schedule_mode === 'window' && qz.starts_at && qz.ends_at && (
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                        Window: {formatLocalDateTime(qz.starts_at)} – {formatLocalDateTime(qz.ends_at)}
+                      </div>
+                    )}
                     <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px' }}>
                       {qz.repo_full_name} · {formatDateTime(qz.created_at)}
                       {showCreator && qz.created_by_email ? ` · By ${qz.created_by_email}` : ''}

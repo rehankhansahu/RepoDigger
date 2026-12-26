@@ -15,7 +15,7 @@ import {
   fetchAllQuizAttempts,
   subscribeAdminUpdates,
 } from '../services/supabaseClient.js';
-import { AttemptsMonitorTab, SharedQuizzesTab } from './QuizManagementPanels.jsx';
+import { AttemptsMonitorTab, LiveAlertsPanel, SharedQuizzesTab } from './QuizManagementPanels.jsx';
 
 export const MENTOR_DEMO_REPOS = [
   {
@@ -193,6 +193,16 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
         </div>
       )}
 
+      {activeTab !== 'attempts' && (
+        <LiveAlertsPanel
+          attempts={attempts}
+          sharedQuizzes={sharedQuizzes}
+          onReload={loadMentorData}
+          onError={setError}
+          onToast={showToast}
+        />
+      )}
+
       <div className="admin-tabs">
         <button
           type="button"
@@ -209,6 +219,11 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
         >
           <ShieldAlert size={15} />
           <span>Student Attempts &amp; Alerts ({attempts.length})</span>
+          {cheatingCount > 0 && (
+            <span className="badge badge-hard" style={{ padding: '1px 6px', fontSize: '0.7rem' }}>
+              {cheatingCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -230,6 +245,7 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
           onReload={loadMentorData}
           onError={setError}
           onToast={showToast}
+          canWarnResume
           title="Student Attempts on My Quizzes"
         />
       )}

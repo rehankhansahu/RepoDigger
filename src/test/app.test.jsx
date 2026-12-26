@@ -5,7 +5,15 @@ import { QuizStep } from '../components/QuizStep.jsx';
 import { QuizStatsSidebar } from '../components/QuizStatsSidebar.jsx';
 import { ResultsStep } from '../components/ResultsStep.jsx';
 import { ShareQuizPanel } from '../components/ShareQuizPanel.jsx';
+import { AttemptsMonitorTab, LiveAlertsPanel } from '../components/QuizManagementPanels.jsx';
 import { buildAttemptReportText } from '../components/AdminPortal.jsx';
+import {
+  getFriendlyQuizError,
+  getRemainingAttemptMs,
+  parseAndValidateEmails,
+  parseQuizServerError,
+  validateScheduleWindow,
+} from '../utils/quizAccess.js';
 import { STORAGE_KEYS } from '../utils/storage.js';
 import { resetSessionApiStats, updateGitHubRateLimitFromHeaders } from '../utils/apiStats.js';
 
@@ -32,12 +40,22 @@ const deleteQuizAttemptMock = vi.fn(async (attemptId) => {
   mockSupabaseState.attempts = mockSupabaseState.attempts.filter((a) => a.id !== attemptId);
 });
 
-const warnAndContinueAttemptMock = vi.fn(async (attemptId, { warningMessage } = {}) => {
+const adminSubmitAttemptMock = vi.fn(async (attemptId, note) => {
+  const found = mockSupabaseState.attempts.find((a) => a.id === attemptId);
+  if (found) {
+    found.status = 'completed';
+    found.resolution = 'submitted_by_admin';
+    found.admin_note = note || '';
+  }
+  return found || null;
+});
+
+const warnAndContinueAttemptMock = vi.fn(async (attemptId, { warningMessage, note } = {}) => {
   const found = mockSupabaseState.attempts.find((a) => a.id === attemptId);
   if (found) {
     found.status = 'in_progress';
     found.completed_at = null;
-    found.violation_reason = warningMessage || 'Admin Warning';
+    found.violation_reason = note || warningMessage || 'Admin Warning';
   }
   return found || null;
 });
@@ -142,6 +160,11 @@ vi.mock('../services/supabaseClient.js', () => ({
   reportCheatingViolation: (...args) => reportCheatingViolationMock(...args),
   deleteQuizAttempt: (...args) => deleteQuizAttemptMock(...args),
   fetchAttemptById: vi.fn(async (attemptId) => mockSupabaseState.attempts.find((a) => a.id === attemptId) || null),
+  getAttemptState: vi.fn(async (attemptId) => {
+    const attempt = mockSupabaseState.attempts.find((a) => a.id === attemptId) || null;
+    return attempt ? { attempt, questions: [], quiz: null, deadline: null } : null;
+  }),
+  adminSubmitAttempt: (...args) => adminSubmitAttemptMock(...args),
   warnAndContinueAttempt: (...args) => warnAndContinueAttemptMock(...args),
   subscribeAttemptUpdates: vi.fn(() => () => {}),
   fetchAllQuizAttempts: vi.fn(async () => mockSupabaseState.attempts),
@@ -400,7 +423,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Super Admin' })).toBeInTheDocument();
-      expect(screen.getByText('Ali Raza')).toBeInTheDocument();
+      expect(screen.getAllByText('Ali Raza').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('Prof. Ayesha')).toBeInTheDocument();
       expect(screen.getByText(/Student Email:/i)).toBeInTheDocument();
       expect(screen.getByText(/Mentor Email:/i)).toBeInTheDocument();
@@ -408,10 +431,10 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.queryByRole('button', { name: /Deactivate/i })).not.toBeInTheDocument();
     });
 
-    // Filter to Mentors / Teachers only
+    // Filter to Mentors / Teachers only (check Registered Users list, not Live Alerts banner)
     fireEvent.click(screen.getByRole('button', { name: /Mentors \/ Teachers \(1\)/i }));
     expect(screen.getByText('Prof. Ayesha')).toBeInTheDocument();
-    expect(screen.queryByText('Ali Raza')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Student Email:/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^All \(3\)/i }));
 
     // Restrict an email
@@ -994,6 +1017,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Generate New \/ Different Questions/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Specific students only/i }));
     fireEvent.change(screen.getByLabelText(/Assign to Specific Student Email/i), {
       target: { value: 'student99@gmail.com' },
     });
@@ -1108,5 +1132,113 @@ describe('QuizStep, QuizStatsSidebar, and ResultsStep', () => {
     expect(screen.getByRole('button', { name: /Retake Quiz/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Generate New Quiz/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Download Result/i })).toBeInTheDocument();
+  });
+});
+
+describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
+  it('parses, validates, lowercases, and deduplicates student emails', () => {
+    const res = parseAndValidateEmails('Alice@Example.com, bad-email\nbob@test.io; alice@example.com');
+    expect(res.emails).toEqual(['alice@example.com', 'bob@test.io']);
+    expect(res.invalid).toEqual(['bad-email']);
+    expect(res.duplicates).toEqual(['alice@example.com']);
+    expect(res.overLimit).toBe(false);
+  });
+
+  it('validates schedule windows, server error codes, and background remaining time', () => {
+    const now = Date.parse('2026-12-26T10:00:00Z');
+    const bad = validateScheduleWindow({
+      scheduleMode: 'window',
+      startsAtLocal: '2026-12-26T12:00',
+      endsAtLocal: '2026-12-26T11:00',
+      timeMode: 'timed',
+      timeLimitMinutes: 30,
+      nowMs: now,
+    });
+    expect(bad.valid).toBe(false);
+
+    const parsed = parseQuizServerError(new Error('QUIZ_NOT_STARTED:2026-12-27T09:00:00Z'));
+    expect(parsed.code).toBe('QUIZ_NOT_STARTED');
+    expect(getFriendlyQuizError(new Error('QUIZ_NOT_ASSIGNED:nope'), 'hinglish')).toContain(
+      'Yeh quiz aapke email ke liye nahi hai'
+    );
+
+    const rem = getRemainingAttemptMs(
+      { started_at: new Date(now - 20 * 60_000).toISOString(), time_limit_minutes: 40 },
+      now
+    );
+    expect(rem).toBe(20 * 60_000);
+  });
+
+  it('blocks ShareQuizPanel publish when specific mode has no email or end is before start', async () => {
+    const sampleQ = [
+      { id: 'q1', difficulty: 'Easy', question: 'Q?', options: { A: '1', B: '2', C: '3', D: '4' }, correctAnswer: 'A' },
+    ];
+    render(
+      <ShareQuizPanel
+        repoFullName="demo/repo"
+        repoUrl="https://github.com/demo/repo"
+        language="en"
+        questions={sampleQ}
+        user={{ id: 'm1', email: 'mentor@gmail.com' }}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Specific students only/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Student URL/i }));
+    expect(await screen.findByText(/at least one valid student email/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Everyone with the link/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Scheduled window/i }));
+    fireEvent.change(screen.getByLabelText(/Start Date & Time/i), { target: { value: '2027-01-12T14:00' } });
+    fireEvent.change(screen.getByLabelText(/End Date & Time/i), { target: { value: '2027-01-12T12:00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Student URL/i }));
+    expect(await screen.findByText(/End date-time must be after Start/i)).toBeInTheDocument();
+  });
+
+  it('renders LiveAlertsPanel and shows Warn & Continue only while time remains, always showing Submit for student', () => {
+    const now = Date.now();
+    const attempts = [
+      {
+        id: 'att_live_1',
+        user_name: 'Ali',
+        user_email: 'ali@test.com',
+        quiz_title: 'Security Quiz',
+        repo_full_name: 'demo/sec',
+        score: 0,
+        total_questions: 2,
+        status: 'terminated_cheating',
+        violation_reason: 'Tab switch',
+        time_limit_minutes: 10,
+        started_at: new Date(now - 3 * 60_000).toISOString(),
+        violated_at: new Date(now - 60_000).toISOString(),
+      },
+      {
+        id: 'att_live_2',
+        user_name: 'Sara',
+        user_email: 'sara@test.com',
+        quiz_title: 'Security Quiz',
+        repo_full_name: 'demo/sec',
+        score: 1,
+        total_questions: 2,
+        status: 'terminated_cheating',
+        violation_reason: 'Outside click',
+        time_limit_minutes: 5,
+        started_at: new Date(now - 10 * 60_000).toISOString(),
+        violated_at: new Date(now - 6 * 60_000).toISOString(),
+      },
+    ];
+
+    render(
+      <>
+        <LiveAlertsPanel attempts={attempts} sharedQuizzes={[]} />
+        <AttemptsMonitorTab attempts={attempts} sharedQuizzes={[]} canWarnResume />
+      </>
+    );
+
+    expect(screen.getByRole('alert', { name: /Live Cheating Alerts/i })).toBeInTheDocument();
+    // 1 in LiveAlertsPanel + 1 in AttemptsMonitorTab (only for att_live_1; hidden for expired att_live_2)
+    expect(screen.getAllByRole('button', { name: /Warn & Continue/i })).toHaveLength(2);
+    // Always shown for both terminated attempts in both panels (2 + 2 = 4)
+    expect(screen.getAllByRole('button', { name: /Submit for student/i })).toHaveLength(4);
   });
 });

@@ -53,6 +53,7 @@ import {
   fetchSharedQuizById,
   fetchUserQuizAttempt,
   formatServerAttemptError,
+  getAttemptState,
   getSupabase,
   isSupabaseConfigured,
   reportCheatingViolation,
@@ -63,6 +64,12 @@ import {
   subscribeAppSettings,
   subscribeAttemptUpdates,
 } from './services/supabaseClient.js';
+import {
+  clearActiveAttemptSession,
+  getFriendlyQuizError,
+  loadActiveAttemptSession,
+  saveActiveAttemptSession,
+} from './utils/quizAccess.js';
 
 function getInitialQuizParam() {
   try {
@@ -404,7 +411,7 @@ export function App() {
         await openSharedQuiz(quiz);
       } catch (err) {
         if (!cancelled) {
-          setSharedQuizError(err?.message || 'Failed to load shared quiz.');
+          setSharedQuizError(getFriendlyQuizError(err, language));
         }
       } finally {
         if (!cancelled) {
@@ -479,7 +486,7 @@ export function App() {
     onViolation: handleProctorViolation,
   });
 
-  // Listen for Admin "Warn & Continue Quiz" while student is on the terminated screen
+  // Listen for Admin "Warn & Continue Quiz" OR "Submit for student" while student is on terminated screen
   useEffect(() => {
     if (
       activePortal !== 'user' ||
@@ -490,8 +497,36 @@ export function App() {
       return undefined;
     }
 
-    const applyResumedAttempt = (updated) => {
-      if (!updated || updated.status !== 'in_progress') return;
+    const applyAttemptUpdate = async (updated) => {
+      if (!updated) return;
+      if (updated.status === 'completed' && updated.resolution === 'submitted_by_admin') {
+        try {
+          const state = await getAttemptState(activeAttemptId);
+          if (Array.isArray(state?.questions) && state.questions.length > 0) {
+            setQuestions(state.questions);
+          }
+          const finalAttempt = state?.attempt || updated;
+          setSubmittedAnswers(finalAttempt.answers || {});
+          setServerResult({
+            score: finalAttempt.score,
+            totalQuestions: finalAttempt.total_questions,
+            submittedByAdmin: true,
+            adminNote: finalAttempt.admin_note || '',
+          });
+        } catch {
+          setServerResult({
+            score: updated.score,
+            totalQuestions: updated.total_questions,
+            submittedByAdmin: true,
+            adminNote: updated.admin_note || '',
+          });
+        }
+        setTerminatedViolation('');
+        if (session?.user?.id) clearActiveAttemptSession(session.user.id);
+        setCurrentStep('results');
+        return;
+      }
+      if (updated.status !== 'in_progress') return;
       const limitMins = Number(updated.time_limit_minutes || activeSharedQuiz?.time_limit_minutes || 0);
       const startedMs = updated.started_at ? new Date(updated.started_at).getTime() : quizStartedAt;
       if (limitMins > 0 && startedMs && Date.now() >= startedMs + limitMins * 60_000) {
@@ -500,7 +535,9 @@ export function App() {
       finishingRef.current = false;
       setTerminatedViolation('');
       setAdminWarning(
-        updated.violation_reason || 'Final Warning from Admin: Resume quiz without violations.'
+        updated.admin_note ||
+          updated.violation_reason ||
+          'Final Warning from Admin: Resume quiz without violations.'
       );
       if (startedMs) {
         setQuizStartedAt(startedMs);
@@ -511,16 +548,66 @@ export function App() {
       setProctorStarted(true);
     };
 
-    const unsubscribe = subscribeAttemptUpdates(activeAttemptId, applyResumedAttempt);
+    const unsubscribe = subscribeAttemptUpdates(activeAttemptId, (u) => {
+      applyAttemptUpdate(u);
+    });
     const pollId = setInterval(() => {
-      fetchAttemptById(activeAttemptId).then(applyResumedAttempt).catch(() => {});
-    }, 3000);
+      fetchAttemptById(activeAttemptId).then(applyAttemptUpdate).catch(() => {});
+    }, 10_000);
 
     return () => {
       unsubscribe();
       clearInterval(pollId);
     };
-  }, [activePortal, currentStep, terminatedViolation, activeAttemptId, activeSharedQuiz, quizStartedAt]);
+  }, [activePortal, currentStep, terminatedViolation, activeAttemptId, activeSharedQuiz, quizStartedAt, session?.user?.id]);
+
+  // Restore active shared-quiz session pointer on refresh/reopen (no answers stored in localStorage)
+  useEffect(() => {
+    if (pendingQuizId || !session?.user?.id || !userProfile || userProfile.blocked || activeSharedQuiz) {
+      return;
+    }
+    const saved = loadActiveAttemptSession(session.user.id);
+    if (!saved?.attemptId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const state = await getAttemptState(saved.attemptId);
+        if (cancelled || !state?.attempt) return;
+        const att = state.attempt;
+        if (state.quiz) setActiveSharedQuiz(state.quiz);
+        if (Array.isArray(state.questions) && state.questions.length > 0) {
+          setQuestions(state.questions);
+        }
+        setActiveAttemptId(att.id);
+        setSubmittedAnswers(att.answers || {});
+        setCurrentQuestionIndex(Math.max(0, Number(saved.currentIndex) || 0));
+        if (att.started_at) setQuizStartedAt(new Date(att.started_at).getTime());
+        if (att.status === 'completed') {
+          setServerResult({
+            score: att.score,
+            totalQuestions: att.total_questions,
+            submittedByAdmin: att.resolution === 'submitted_by_admin',
+            adminNote: att.admin_note || '',
+          });
+          clearActiveAttemptSession(session.user.id);
+          setCurrentStep('results');
+        } else if (att.status === 'terminated_cheating') {
+          setTerminatedViolation(att.violation_reason || 'Previous violation recorded');
+          setProctorStarted(true);
+          setCurrentStep('quiz');
+        } else {
+          setAdminWarning(att.admin_note || '');
+          setProctorStarted(true);
+          setCurrentStep('quiz');
+        }
+      } catch {
+        clearActiveAttemptSession(session.user.id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingQuizId, session?.user?.id, userProfile, activeSharedQuiz]);
 
   const handleStartProctoredQuiz = async () => {
     try {
@@ -540,13 +627,19 @@ export function App() {
         });
         if (attempt?.id) {
           setActiveAttemptId(attempt.id);
+          saveActiveAttemptSession(session.user.id, {
+            attemptId: attempt.id,
+            quizId: activeSharedQuiz.id,
+            currentIndex: 0,
+          });
         }
         if (attempt?.started_at) {
           resolvedStartedMs = new Date(attempt.started_at).getTime();
         }
       }
-    } catch {
-      // Continue cleanly; reportCheatingViolation also supports fallback insert
+    } catch (err) {
+      setSharedQuizError(getFriendlyQuizError(err, language));
+      return;
     }
 
     finishingRef.current = false;
@@ -800,8 +893,11 @@ export function App() {
             setServerResult({
               score: result.attempt.score,
               totalQuestions: result.attempt.total_questions ?? questions.length,
+              submittedByAdmin: result.attempt.resolution === 'submitted_by_admin',
+              adminNote: result.attempt.admin_note || '',
             });
           }
+          if (session?.user?.id) clearActiveAttemptSession(session.user.id);
           refreshAssignedQuizzes();
         } catch {
           // Ignore network glitches on result completion
@@ -1116,10 +1212,20 @@ export function App() {
                   <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
                   <span>{sharedQuizError}</span>
                 </div>
-                <div>
+                {session?.user?.email && (
+                  <p className="field-hint" style={{ margin: 0 }}>
+                    {t(language, 'shared.signedInAsLabel')}: <strong className="mono">{session.user.email}</strong>
+                  </p>
+                )}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button type="button" className="btn btn-primary" onClick={handleGenerateNewQuiz}>
                     Go to User Portal
                   </button>
+                  {session?.user && (
+                    <button type="button" className="btn btn-secondary" onClick={handleSignOut}>
+                      {t(language, 'shared.switchAccountBtn')}
+                    </button>
+                  )}
                 </div>
               </div>
             </section>
@@ -1272,6 +1378,8 @@ export function App() {
                   submittedAnswers={submittedAnswers}
                   serverScore={serverResult?.score ?? null}
                   serverTotal={serverResult?.totalQuestions ?? null}
+                  submittedByAdmin={Boolean(serverResult?.submittedByAdmin)}
+                  adminNote={serverResult?.adminNote || ''}
                   onRetakeQuiz={handleRetakeQuiz}
                   onGenerateNewQuiz={handleGenerateNewQuiz}
                   isProctored={isProctoredQuiz}

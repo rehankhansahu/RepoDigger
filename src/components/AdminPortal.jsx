@@ -32,6 +32,7 @@ import {
 import { useApiStats } from '../utils/apiStats.js';
 import {
   AttemptsMonitorTab,
+  LiveAlertsPanel,
   SharedQuizzesTab,
   buildAttemptReportText,
   formatDateTime,
@@ -319,6 +320,16 @@ export function AdminPortal({
           <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
           <span>{toast}</span>
         </div>
+      )}
+
+      {activeTab !== 'attempts' && (
+        <LiveAlertsPanel
+          attempts={attempts}
+          sharedQuizzes={sharedQuizzes}
+          onReload={loadAdminData}
+          onError={setError}
+          onToast={showToast}
+        />
       )}
 
       {/* Navigation Tabs */}

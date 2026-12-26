@@ -360,19 +360,34 @@ export async function createSharedQuiz({
   language,
   questions,
   strictProctoring = true,
+  accessMode = null,
   assignedEmails = [],
+  scheduleMode = 'none',
+  startsAt = null,
+  endsAt = null,
   timeLimitMinutes = null,
   user,
 }) {
   const supabase = getSupabase();
   if (!supabase) throw new Error('Supabase not configured');
   const id = generateQuizCode();
-  const normalizedEmails = Array.isArray(assignedEmails)
-    ? assignedEmails.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)
-    : String(assignedEmails || '')
-        .split(/[\s,;]+/)
-        .map((e) => e.trim().toLowerCase())
-        .filter(Boolean);
+  const normalizedEmails = Array.from(
+    new Set(
+      (Array.isArray(assignedEmails)
+        ? assignedEmails
+        : String(assignedEmails || '').split(/[\s,;]+/)
+      )
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+  const resolvedAccessMode =
+    accessMode === 'specific' || accessMode === 'everyone'
+      ? accessMode
+      : normalizedEmails.length > 0
+        ? 'specific'
+        : 'everyone';
+  const resolvedScheduleMode = scheduleMode === 'window' ? 'window' : 'none';
   const parsedTime =
     timeLimitMinutes !== null && timeLimitMinutes !== '' && Number(timeLimitMinutes) > 0
       ? Math.round(Number(timeLimitMinutes))
@@ -386,7 +401,11 @@ export async function createSharedQuiz({
     language: language || 'en',
     questions,
     strict_proctoring: Boolean(strictProctoring),
-    assigned_emails: normalizedEmails,
+    access_mode: resolvedAccessMode,
+    assigned_emails: resolvedAccessMode === 'specific' ? normalizedEmails : [],
+    schedule_mode: resolvedScheduleMode,
+    starts_at: resolvedScheduleMode === 'window' ? startsAt : null,
+    ends_at: resolvedScheduleMode === 'window' ? endsAt : null,
     time_limit_minutes: parsedTime,
     is_active: true,
     created_by: user?.id || null,
@@ -592,42 +611,38 @@ export async function fetchAttemptById(attemptId) {
   return data || null;
 }
 
+export async function getAttemptState(attemptId) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) return null;
+  const { data, error } = await supabase.rpc('get_attempt_state', {
+    p_attempt_id: attemptId,
+  });
+  if (error) throw error;
+  return data || null;
+}
+
+export async function adminSubmitAttempt(attemptId, note = '') {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('admin_submit_attempt', {
+    p_attempt_id: attemptId,
+    p_note: note || null,
+  });
+  if (error) throw error;
+  return data;
+}
+
 export async function warnAndContinueAttempt(
   attemptId,
-  { warningMessage = 'Final Warning from Super Admin: Stay on the quiz screen and do not click outside.', existingEvents = [] } = {}
+  { warningMessage = '', note = '' } = {}
 ) {
   const supabase = getSupabase();
   if (!supabase || !attemptId) throw new Error('Supabase not configured');
-
-  const current = await fetchAttemptById(attemptId);
-  if (current?.time_limit_minutes && Number(current.time_limit_minutes) > 0 && current.started_at) {
-    const deadlineMs = new Date(current.started_at).getTime() + Number(current.time_limit_minutes) * 60_000;
-    if (Date.now() >= deadlineMs) {
-      throw new Error('Student quiz time has already expired.');
-    }
-  }
-
-  const prevEvents = Array.isArray(current?.violation_events)
-    ? current.violation_events
-    : Array.isArray(existingEvents)
-      ? existingEvents
-      : [];
-
-  const cleanWarning = (warningMessage || '').trim() || 'Final Warning from Super Admin: Resume quiz without violations.';
-  const { data, error } = await supabase
-    .from('quiz_attempts')
-    .update({
-      status: 'in_progress',
-      completed_at: null,
-      violation_reason: cleanWarning,
-      violation_events: [
-        ...prevEvents,
-        { type: 'admin_warning', reason: cleanWarning, timestamp: new Date().toISOString() },
-      ],
-    })
-    .eq('id', attemptId)
-    .select()
-    .single();
+  const resolvedNote = (note || warningMessage || '').trim() || null;
+  const { data, error } = await supabase.rpc('admin_warn_continue', {
+    p_attempt_id: attemptId,
+    p_note: resolvedNote,
+  });
   if (error) throw error;
   return data;
 }

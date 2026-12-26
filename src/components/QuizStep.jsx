@@ -75,6 +75,9 @@ export function QuizStep({
               <strong>Detected Violation:</strong> {terminatedViolation}
             </span>
           </div>
+          <p className="field-hint" style={{ margin: 0 }}>
+            {t(language, 'shared.waitingForAdminMsg')}
+          </p>
           {timeLimitMinutes && (
             <p className="field-hint" style={{ margin: 0 }}>
               Your quiz has been submitted and your timer has stopped. If time remains on the clock, Super Admin can send a warning to let you continue.
