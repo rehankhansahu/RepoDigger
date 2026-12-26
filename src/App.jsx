@@ -252,16 +252,29 @@ export function App() {
           window.localStorage.removeItem('rd_user_portal_intent');
           window.sessionStorage.removeItem('rd_user_portal_intent');
         }
+        const mentorUnlocked =
+          typeof window !== 'undefined' &&
+          Boolean(nextSession?.user?.id) &&
+          window.localStorage.getItem(`rd_mentor_unlocked_${nextSession.user.id}`) === '1';
+        const resolvedIsTeacher = Boolean(profile?.isTeacher || mentorUnlocked);
+
         if (intent === 'mentor' && !pendingQuizId) {
           if (typeof window !== 'undefined' && nextSession?.user?.id) {
             window.localStorage.setItem(`rd_mentor_unlocked_${nextSession.user.id}`, '1');
           }
+          setMentorGeneratorMode(false);
+          setFocusedMentorView('');
+          setFocusedAttemptId('');
           setActivePortal('mentor');
         } else if ((intent === 'assigned' || intent === 'self') && !pendingQuizId) {
           setActivePortal('user');
         } else if (profile?.isAdmin && !pendingQuizId) {
+          setMentorGeneratorMode(false);
           setActivePortal('admin');
-        } else if (profile?.isTeacher && !pendingQuizId) {
+        } else if (resolvedIsTeacher && !pendingQuizId) {
+          setMentorGeneratorMode(false);
+          setFocusedMentorView('');
+          setFocusedAttemptId('');
           setActivePortal('mentor');
         } else {
           setActivePortal('user');
@@ -1177,8 +1190,26 @@ export function App() {
     currentStep === 'quiz' &&
     !sharedQuizError;
 
-  const effectivePortal = readOnlyMode && isAdmin ? 'admin' : activePortal;
+  const effectivePortal =
+    readOnlyMode && isAdmin
+      ? 'admin'
+      : isTeacher && !isAdmin && !pendingQuizId
+        ? 'mentor'
+        : activePortal;
   const lockNav = isRunning || proctoringEnabled;
+
+  const handleBackToMentorHome = useCallback(() => {
+    setMentorGeneratorMode(false);
+    setFocusedMentorView('');
+    setFocusedAttemptId('');
+    setQuestions([]);
+    setSubmittedAnswers({});
+    setSelectedOption('');
+    setCurrentQuestionIndex(0);
+    setGenerationError('');
+    setProjectMap(null);
+    setCurrentStep(geminiKey ? 'repo' : 'settings');
+  }, [geminiKey]);
 
   useEffect(() => {
     const markInteracted = () => {
@@ -1320,8 +1351,13 @@ export function App() {
               setActivePortal('admin');
               return;
             }
+            if (isTeacher && !isAdmin) {
+              handleBackToMentorHome();
+              setActivePortal('mentor');
+              return;
+            }
             setMentorGeneratorMode(false);
-            setActivePortal(isAdmin ? 'admin' : isTeacher ? 'mentor' : 'user');
+            setActivePortal(isAdmin ? 'admin' : 'user');
             setCurrentStep(geminiKey ? 'repo' : 'settings');
           }
         }}
@@ -1337,7 +1373,7 @@ export function App() {
             setMentorGeneratorMode(false);
             setActivePortal('admin');
           } else if (portal === 'mentor' && canMentor) {
-            setMentorGeneratorMode(false);
+            handleBackToMentorHome();
             setActivePortal('mentor');
           } else if (isAdmin) {
             setMentorGeneratorMode(false);
@@ -1445,7 +1481,7 @@ export function App() {
               isTogglingReadOnly={isTogglingReadOnly}
               onRefreshGitHubLimit={refreshGitHubRateLimit}
               onOpenMentorDesk={() => {
-                setMentorGeneratorMode(false);
+                handleBackToMentorHome();
                 setActivePortal('mentor');
               }}
               focusedAttemptId={focusedAttemptId}
@@ -1465,7 +1501,7 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => setMentorGeneratorMode(false)}
+                    onClick={handleBackToMentorHome}
                   >
                     <ArrowLeft size={14} />
                     <span>{t(language, 'mentorDesk.backToDesk')}</span>
@@ -1552,9 +1588,9 @@ export function App() {
                     questions={questions}
                     submittedAnswers={submittedAnswers}
                     onRetakeQuiz={() => {}}
-                    onGenerateNewQuiz={() => setMentorGeneratorMode(false)}
+                    onGenerateNewQuiz={handleBackToMentorHome}
                     isMentorMode
-                    onBackToMentorHome={() => setMentorGeneratorMode(false)}
+                    onBackToMentorHome={handleBackToMentorHome}
                     onQuizShared={() => refreshNotifications()}
                     isAdmin={canMentor}
                     user={session?.user || null}

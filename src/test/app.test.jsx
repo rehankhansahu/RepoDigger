@@ -1642,4 +1642,73 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     expect(screen.getByRole('button', { name: /Reload/i })).toBeInTheDocument();
     spy.mockRestore();
   });
+
+  it('mentor lands on Mentor Home from real initial state, toggles Generate Quiz and Back to Mentor Home, and stays on Mentor Home after refresh', async () => {
+    window.history.replaceState({}, '', '/');
+    window.localStorage.clear();
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+    window.localStorage.setItem(STORAGE_KEYS.REPO_URL, 'https://github.com/demo/repo');
+    mockSupabaseState.sharedQuizById = null;
+    mockSupabaseState.existingAttempt = null;
+    mockSupabaseState.session = {
+      user: { id: 'mentor_real_1', email: 'realmentor@gmail.com', user_metadata: { full_name: 'Real Mentor' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'mentor_real_1',
+      email: 'realmentor@gmail.com',
+      full_name: 'Real Mentor',
+      role: 'teacher',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: true,
+      blocked: false,
+    };
+
+    const { unmount } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('Generate Quiz')).toBeInTheDocument();
+    expect(screen.getByText('Running Quizzes')).toBeInTheDocument();
+    expect(screen.getByText('Quiz History')).toBeInTheDocument();
+    expect(screen.queryByText(/Select GitHub Repository/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/API Key Settings/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Back to Mentor Home/i })).toBeInTheDocument();
+      expect(screen.getByText(/Select GitHub Repository/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Back to Mentor Home/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
+    });
+    unmount();
+
+    // Simulate page refresh for a user who unlocked Mentor Desk via intent (DB role='user', local rd_mentor_unlocked set)
+    window.localStorage.setItem('rd_mentor_unlocked_mentor_refresh_1', '1');
+    mockSupabaseState.session = {
+      user: { id: 'mentor_refresh_1', email: 'refreshmentor@gmail.com', user_metadata: { full_name: 'Refresh Mentor' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'mentor_refresh_1',
+      email: 'refreshmentor@gmail.com',
+      full_name: 'Refresh Mentor',
+      role: 'user',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: false,
+      blocked: false,
+    };
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('Generate Quiz')).toBeInTheDocument();
+    expect(screen.queryByText(/Select GitHub Repository/i)).not.toBeInTheDocument();
+  });
 });
