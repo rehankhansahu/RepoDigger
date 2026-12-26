@@ -53,6 +53,7 @@ import {
   fetchSharedQuizById,
   fetchUserQuizAttempt,
   formatServerAttemptError,
+  getAttemptReview,
   getAttemptState,
   getSupabase,
   isSupabaseConfigured,
@@ -70,6 +71,24 @@ import {
   loadActiveAttemptSession,
   saveActiveAttemptSession,
 } from './utils/quizAccess.js';
+
+function requestDocumentFullscreen() {
+  if (typeof document === 'undefined') return null;
+  const el = document.documentElement;
+  if (!el) return null;
+  if (typeof el.requestFullscreen === 'function') {
+    return el.requestFullscreen();
+  }
+  if (typeof el.webkitRequestFullscreen === 'function') {
+    return el.webkitRequestFullscreen();
+  }
+  return null;
+}
+
+function hasActiveFullscreen() {
+  if (typeof document === 'undefined') return false;
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
 
 function getInitialQuizParam() {
   try {
@@ -105,6 +124,8 @@ export function App() {
   const [activeSharedQuiz, setActiveSharedQuiz] = useState(null);
   const [activeAttemptId, setActiveAttemptId] = useState(null);
   const [proctorStarted, setProctorStarted] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState('');
+  const [needsFullscreenResume, setNeedsFullscreenResume] = useState(false);
   const [terminatedViolation, setTerminatedViolation] = useState('');
   const [adminWarning, setAdminWarning] = useState('');
   const [answerError, setAnswerError] = useState('');
@@ -311,7 +332,7 @@ export function App() {
       setSelectedOption('');
       setActivePortal('user');
 
-      if (existingAttempt?.status === 'terminated_cheating') {
+      if (existingAttempt?.status === 'terminated_cheating' && !existingAttempt?.retake_allowed) {
         setActiveAttemptId(existingAttempt.id);
         setSubmittedAnswers(existingAttempt.answers || {});
         setTerminatedViolation(
@@ -320,24 +341,62 @@ export function App() {
         setAdminWarning('');
         setAnswerError('');
         setServerResult(null);
+        setNeedsFullscreenResume(false);
         setProctorStarted(true);
+        setCurrentStep('quiz');
+      } else if (existingAttempt?.status === 'terminated_cheating' && existingAttempt?.retake_allowed) {
+        setActiveAttemptId(null);
+        setSubmittedAnswers({});
+        setTerminatedViolation('');
+        setAdminWarning('');
+        setAnswerError('');
+        setServerResult(null);
+        setNeedsFullscreenResume(false);
+        setProctorStarted(!quiz.strict_proctoring);
+        if (!quiz.strict_proctoring) {
+          try {
+            const started = await startQuizAttempt({ quizId: quiz.id, user: session.user });
+            setActiveAttemptId(started?.id || null);
+            setQuizStartedAt(started?.started_at ? new Date(started.started_at).getTime() : Date.now());
+          } catch {
+            // Continue cleanly
+          }
+        }
         setCurrentStep('quiz');
       } else if (existingAttempt?.status === 'completed') {
         setActiveAttemptId(existingAttempt.id);
-        setSubmittedAnswers(existingAttempt.answers || {});
-        if (
-          Array.isArray(existingAttempt.questions_snapshot) &&
-          existingAttempt.questions_snapshot.some((item) => Boolean(item?.correctAnswer))
-        ) {
-          setQuestions(existingAttempt.questions_snapshot);
+        let reviewAttempt = existingAttempt;
+        let reviewQuestions = Array.isArray(existingAttempt.questions_snapshot)
+          ? existingAttempt.questions_snapshot
+          : [];
+        if (!reviewQuestions.some((item) => Boolean(item?.correctAnswer))) {
+          try {
+            const review = await getAttemptReview(existingAttempt.id);
+            if (review?.attempt) reviewAttempt = review.attempt;
+            if (Array.isArray(review?.questions) && review.questions.length > 0) {
+              reviewQuestions = review.questions;
+            }
+          } catch {
+            // Fallback to existing snapshot
+          }
+        }
+        setSubmittedAnswers(reviewAttempt.answers || {});
+        if (reviewQuestions.length > 0) {
+          setQuestions(reviewQuestions);
         }
         setServerResult({
-          score: existingAttempt.score,
-          totalQuestions: existingAttempt.total_questions,
+          score: reviewAttempt.score,
+          totalQuestions: reviewAttempt.total_questions,
+          retakeAllowed: Boolean(reviewAttempt.retake_allowed),
+          retakeCount: reviewAttempt.retake_count || 0,
+          violationReason: reviewAttempt.violation_reason || '',
+          submittedByAdmin: reviewAttempt.resolution === 'submitted_by_admin',
+          adminNote: reviewAttempt.admin_note || '',
         });
         setTerminatedViolation('');
         setAdminWarning('');
         setAnswerError('');
+        setNeedsFullscreenResume(false);
         setProctorStarted(true);
         setCurrentStep('results');
       } else {
@@ -362,6 +421,7 @@ export function App() {
         const resumedStart = existingAttempt?.started_at ? new Date(existingAttempt.started_at).getTime() : null;
         const shouldStartNow = !quiz.strict_proctoring || Boolean(existingAttempt?.id);
         setProctorStarted(shouldStartNow);
+        setNeedsFullscreenResume(Boolean(quiz.strict_proctoring && existingAttempt?.id && !hasActiveFullscreen()));
         if (shouldStartNow) {
           setQuizStartedAt(resumedStart || Date.now());
         }
@@ -475,6 +535,7 @@ export function App() {
     currentStep === 'quiz' &&
     isProctoredQuiz &&
     proctorStarted &&
+    !needsFullscreenResume &&
     !terminatedViolation &&
     questions.length > 0 &&
     !(readOnlyMode && !userProfile?.isAdmin);
@@ -545,6 +606,7 @@ export function App() {
       if (updated.answers && typeof updated.answers === 'object') {
         setSubmittedAnswers(updated.answers);
       }
+      setNeedsFullscreenResume(Boolean(activeSharedQuiz?.strict_proctoring && !hasActiveFullscreen()));
       setProctorStarted(true);
     };
 
@@ -586,6 +648,9 @@ export function App() {
           setServerResult({
             score: att.score,
             totalQuestions: att.total_questions,
+            retakeAllowed: Boolean(att.retake_allowed),
+            retakeCount: att.retake_count || 0,
+            violationReason: att.violation_reason || '',
             submittedByAdmin: att.resolution === 'submitted_by_admin',
             adminNote: att.admin_note || '',
           });
@@ -597,6 +662,7 @@ export function App() {
           setCurrentStep('quiz');
         } else {
           setAdminWarning(att.admin_note || '');
+          setNeedsFullscreenResume(Boolean(state.quiz?.strict_proctoring && !hasActiveFullscreen()));
           setProctorStarted(true);
           setCurrentStep('quiz');
         }
@@ -610,12 +676,17 @@ export function App() {
   }, [pendingQuizId, session?.user?.id, userProfile, activeSharedQuiz]);
 
   const handleStartProctoredQuiz = async () => {
+    setFullscreenError('');
+    const fsPromise = requestDocumentFullscreen();
+    if (!fsPromise) {
+      setFullscreenError(t(language, 'shared.fullscreenRequired'));
+      return;
+    }
     try {
-      if (document.documentElement?.requestFullscreen) {
-        await document.documentElement.requestFullscreen().catch(() => {});
-      }
+      await fsPromise;
     } catch {
-      // Headless / mobile fallback
+      setFullscreenError(t(language, 'shared.fullscreenRequired'));
+      return;
     }
 
     let resolvedStartedMs = Date.now();
@@ -644,8 +715,24 @@ export function App() {
 
     finishingRef.current = false;
     setAdminWarning('');
+    setNeedsFullscreenResume(false);
     setQuizStartedAt(resolvedStartedMs);
     setProctorStarted(true);
+  };
+
+  const handleEnterFullscreenResume = async () => {
+    setFullscreenError('');
+    const fsPromise = requestDocumentFullscreen();
+    if (!fsPromise) {
+      setFullscreenError(t(language, 'shared.fullscreenRequired'));
+      return;
+    }
+    try {
+      await fsPromise;
+      setNeedsFullscreenResume(false);
+    } catch {
+      setFullscreenError(t(language, 'shared.fullscreenRequired'));
+    }
   };
 
   const handleToggleTheme = () => {
@@ -931,24 +1018,11 @@ export function App() {
 
     setIsSubmittingAnswer(true);
     try {
-      const feedback = await submitQuizAnswer({
+      await submitQuizAnswer({
         attemptId: activeAttemptId,
         questionId: q.id,
         choice: selectedOption,
       });
-      if (feedback) {
-        setQuestions((prev) =>
-          prev.map((item) =>
-            item.id === q.id
-              ? {
-                  ...item,
-                  correctAnswer: feedback.correctAnswer ?? item.correctAnswer,
-                  explanation: feedback.explanation ?? item.explanation,
-                }
-              : item
-          )
-        );
-      }
       setSubmittedAnswers((prev) => ({
         ...prev,
         [q.id]: selectedOption,
@@ -1004,7 +1078,40 @@ export function App() {
     return result.questions;
   }, [geminiKey, projectMap, questions, mode, customCounts, selectedModel, language]);
 
-  const handleRetakeQuiz = () => {
+  const handleRetakeQuiz = async () => {
+    if (activeSharedQuiz) {
+      if (!serverResult?.retakeAllowed) return;
+      finishingRef.current = false;
+      setSubmittedAnswers({});
+      setSelectedOption('');
+      setCurrentQuestionIndex(0);
+      setServerResult(null);
+      setTerminatedViolation('');
+      setAdminWarning('');
+      setAnswerError('');
+      setFullscreenError('');
+      setNeedsFullscreenResume(false);
+      setActiveAttemptId(null);
+      if (activeSharedQuiz.strict_proctoring) {
+        setProctorStarted(false);
+        setCurrentStep('quiz');
+        return;
+      }
+      try {
+        const started = await startQuizAttempt({
+          quizId: activeSharedQuiz.id,
+          user: session?.user,
+        });
+        setActiveAttemptId(started?.id || null);
+        setQuizStartedAt(started?.started_at ? new Date(started.started_at).getTime() : Date.now());
+      } catch (err) {
+        setSharedQuizError(getFriendlyQuizError(err, language));
+        return;
+      }
+      setProctorStarted(true);
+      setCurrentStep('quiz');
+      return;
+    }
     if (isProctoredQuiz) return;
     setSubmittedAnswers({});
     setSelectedOption('');
@@ -1323,10 +1430,15 @@ export function App() {
                     onSelectOption={setSelectedOption}
                     onSubmitAnswer={handleSubmitAnswer}
                     onNext={handleNextQuestion}
+                    onFinishQuiz={() => finishCurrentQuiz({ timedOut: false })}
                     onExitQuiz={handleGenerateNewQuiz}
                     isProctored={isProctoredQuiz}
+                    isSharedQuiz={Boolean(activeSharedQuiz)}
                     proctorStarted={proctorStarted}
                     onStartProctoredQuiz={handleStartProctoredQuiz}
+                    fullscreenError={fullscreenError}
+                    needsFullscreenResume={needsFullscreenResume}
+                    onEnterFullscreenResume={handleEnterFullscreenResume}
                     terminatedViolation={terminatedViolation}
                     adminWarning={adminWarning}
                     answerError={answerError}
@@ -1351,6 +1463,7 @@ export function App() {
                     questions={questions}
                     submittedAnswers={submittedAnswers}
                     isProctored={isProctoredQuiz}
+                    isSharedQuiz={Boolean(activeSharedQuiz)}
                     isTerminated={Boolean(terminatedViolation)}
                     violationsCount={terminatedViolation ? 1 : 0}
                     quizStartedAt={quizStartedAt}
@@ -1383,6 +1496,13 @@ export function App() {
                   onRetakeQuiz={handleRetakeQuiz}
                   onGenerateNewQuiz={handleGenerateNewQuiz}
                   isProctored={isProctoredQuiz}
+                  isSharedQuiz={Boolean(activeSharedQuiz)}
+                  retakeAllowed={Boolean(serverResult?.retakeAllowed)}
+                  quizTitle={activeSharedQuiz?.title || ''}
+                  studentName={session?.user?.user_metadata?.full_name || ''}
+                  studentEmail={session?.user?.email || ''}
+                  violationReason={serverResult?.violationReason || ''}
+                  retakeCount={serverResult?.retakeCount || 0}
                   isAdmin={canMentor}
                   user={session?.user || null}
                   onGenerateDifferentQuestions={

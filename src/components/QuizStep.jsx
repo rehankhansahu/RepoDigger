@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -24,10 +26,15 @@ export function QuizStep({
   onSelectOption,
   onSubmitAnswer,
   onNext,
+  onFinishQuiz,
   onExitQuiz,
   isProctored = false,
+  isSharedQuiz = false,
   proctorStarted = true,
   onStartProctoredQuiz,
+  fullscreenError = '',
+  needsFullscreenResume = false,
+  onEnterFullscreenResume,
   terminatedViolation = '',
   adminWarning = '',
   answerError = '',
@@ -41,6 +48,11 @@ export function QuizStep({
   user = null,
   onGenerateDifferentQuestions,
 }) {
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+
+  useEffect(() => {
+    setConfirmSubmitOpen(false);
+  }, [currentIndex, proctorStarted]);
   if (terminatedViolation) {
     return (
       <section className="card" style={{ borderColor: 'var(--danger-border)' }}>
@@ -136,10 +148,50 @@ export function QuizStep({
             </div>
           </div>
 
+          {fullscreenError && (
+            <div className="alert alert-danger" role="alert">
+              <AlertTriangle size={16} />
+              <span>{fullscreenError}</span>
+            </div>
+          )}
+
           <div className="actions-bar" style={{ justifyContent: 'flex-end' }} data-proctor-allow="true">
             <button type="button" className="btn btn-primary" onClick={onStartProctoredQuiz}>
               <Maximize2 size={16} />
-              <span>Start Proctored Quiz</span>
+              <span>{fullscreenError ? t(language, 'shared.fullscreenRetryBtn') : 'Start Proctored Quiz'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (isProctored && proctorStarted && needsFullscreenResume) {
+    return (
+      <section className="section-stack" aria-label="Fullscreen Required">
+        <div className="card section-stack">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--primary-600)' }}>
+            <Maximize2 size={22} />
+            <h2 className="section-title" style={{ margin: 0 }}>
+              {t(language, 'shared.fullscreenResumeBtn')}
+            </h2>
+          </div>
+
+          <p className="field-hint" style={{ margin: 0 }}>
+            {t(language, 'shared.fullscreenResumeDesc')}
+          </p>
+
+          {fullscreenError && (
+            <div className="alert alert-danger" role="alert">
+              <AlertTriangle size={16} />
+              <span>{fullscreenError}</span>
+            </div>
+          )}
+
+          <div className="actions-bar" style={{ justifyContent: 'flex-end' }} data-proctor-allow="true">
+            <button type="button" className="btn btn-primary" onClick={onEnterFullscreenResume}>
+              <Maximize2 size={16} />
+              <span>{t(language, 'shared.fullscreenResumeBtn')}</span>
             </button>
           </div>
         </div>
@@ -152,8 +204,9 @@ export function QuizStep({
 
   const submittedChoice = submittedAnswers[question.id];
   const isSubmitted = Boolean(submittedChoice);
-  const isCorrect = submittedChoice === question.correctAnswer;
+  const isCorrect = !isSharedQuiz && submittedChoice === question.correctAnswer;
   const isLast = currentIndex === questions.length - 1;
+  const unansweredCount = questions.filter((q) => !submittedAnswers[q.id]).length;
   const progressPct = Math.round(((currentIndex + (isSubmitted ? 1 : 0)) / questions.length) * 100);
 
   const difficultyClass =
@@ -231,8 +284,12 @@ export function QuizStep({
 
               let optionStateClass = '';
               if (isSubmitted) {
-                if (isRightOption) optionStateClass = 'correct';
-                else if (isChosen && !isRightOption) optionStateClass = 'incorrect';
+                if (isSharedQuiz) {
+                  if (isChosen) optionStateClass = 'selected';
+                } else {
+                  if (isRightOption) optionStateClass = 'correct';
+                  else if (isChosen && !isRightOption) optionStateClass = 'incorrect';
+                }
               } else if (isChosen) {
                 optionStateClass = 'selected';
               }
@@ -248,10 +305,10 @@ export function QuizStep({
                 >
                   <span className="option-key">{key}</span>
                   <span style={{ flex: 1 }}>{optionText}</span>
-                  {isSubmitted && isRightOption && (
+                  {isSubmitted && !isSharedQuiz && isRightOption && (
                     <CheckCircle2 size={19} style={{ flexShrink: 0, marginTop: '2px' }} />
                   )}
-                  {isSubmitted && isChosen && !isRightOption && (
+                  {isSubmitted && !isSharedQuiz && isChosen && !isRightOption && (
                     <XCircle size={19} style={{ flexShrink: 0, marginTop: '2px' }} />
                   )}
                 </button>
@@ -263,7 +320,17 @@ export function QuizStep({
             <p className="field-hint">{t(language, 'quiz.selectPrompt')}</p>
           )}
 
-          {isSubmitted && (
+          {isSubmitted && isSharedQuiz && (
+            <div className="alert alert-info" role="status">
+              <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: '2px' }} />
+              <div className="section-stack" style={{ gap: '4px', flex: 1 }}>
+                <div style={{ fontWeight: 700 }}>{t(language, 'shared.answerSavedTitle')}</div>
+                <div>{t(language, 'shared.answerSavedDesc')}</div>
+              </div>
+            </div>
+          )}
+
+          {isSubmitted && !isSharedQuiz && (
             <div
               className={`alert ${isCorrect ? 'alert-success' : 'alert-danger'}`}
               role="status"
@@ -295,6 +362,39 @@ export function QuizStep({
           )}
         </div>
 
+        {isSharedQuiz && confirmSubmitOpen && (
+          <div className="card-subtle section-stack" role="region" aria-label="Confirm Quiz Submission" data-proctor-allow="true">
+            <div style={{ fontWeight: 700 }}>{t(language, 'shared.confirmSubmitTitle')}</div>
+            <div className="field-hint">
+              {unansweredCount > 0
+                ? t(language, 'shared.unansweredWarning', { count: unansweredCount })
+                : t(language, 'shared.allAnsweredConfirm')}
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-proctor-allow="true"
+                onClick={() => {
+                  setConfirmSubmitOpen(false);
+                  onFinishQuiz?.();
+                }}
+              >
+                <CheckCircle2 size={14} />
+                <span>{t(language, 'shared.confirmSubmitBtn')}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-proctor-allow="true"
+                onClick={() => setConfirmSubmitOpen(false)}
+              >
+                {t(language, 'shared.cancelBtn')}
+              </button>
+            </div>
+          </div>
+        )}
+
         {answerError && (
           <div className="alert alert-danger" role="alert">
             <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -310,7 +410,17 @@ export function QuizStep({
               disabled={!selectedOption || isSubmittingAnswer}
               onClick={onSubmitAnswer}
             >
-              <span>{isSubmittingAnswer ? 'Checking...' : t(language, 'quiz.submitAnswer')}</span>
+              <span>{isSubmittingAnswer ? (isSharedQuiz ? 'Saving...' : 'Checking...') : t(language, 'quiz.submitAnswer')}</span>
+            </button>
+          ) : isSharedQuiz && isLast ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-proctor-allow="true"
+              onClick={() => setConfirmSubmitOpen(true)}
+            >
+              <span>{t(language, 'shared.submitQuizBtn')}</span>
+              <ArrowRight size={16} />
             </button>
           ) : (
             <button type="button" className="btn btn-primary" onClick={onNext}>

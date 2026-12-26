@@ -21,6 +21,7 @@ export function QuizStatsSidebar({
   questions = [],
   submittedAnswers = {},
   isProctored = false,
+  isSharedQuiz = false,
   isTerminated = false,
   violationsCount = 0,
   quizStartedAt = null,
@@ -115,28 +116,39 @@ export function QuizStatsSidebar({
         </div>
 
         <div className="stats-mini-grid">
-          <div className="stat-tile">
-            <div className="stat-label">Score</div>
-            <div className="stat-value">
-              {correctCount} / {total}
+          {isSharedQuiz ? (
+            <div className="stat-tile" style={{ gridColumn: '1 / -1' }}>
+              <div className="stat-label">Answered</div>
+              <div className="stat-value">
+                {answeredCount} / {total}
+              </div>
             </div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Accuracy</div>
-            <div className="stat-value">{accuracyPct}%</div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Correct</div>
-            <div className="stat-value" style={{ color: 'var(--success-text)' }}>
-              {correctCount}
-            </div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Wrong</div>
-            <div className="stat-value" style={{ color: 'var(--danger-text)' }}>
-              {wrongCount}
-            </div>
-          </div>
+          ) : (
+            <>
+              <div className="stat-tile">
+                <div className="stat-label">Score</div>
+                <div className="stat-value">
+                  {correctCount} / {total}
+                </div>
+              </div>
+              <div className="stat-tile">
+                <div className="stat-label">Accuracy</div>
+                <div className="stat-value">{accuracyPct}%</div>
+              </div>
+              <div className="stat-tile">
+                <div className="stat-label">Correct</div>
+                <div className="stat-value" style={{ color: 'var(--success-text)' }}>
+                  {correctCount}
+                </div>
+              </div>
+              <div className="stat-tile">
+                <div className="stat-label">Wrong</div>
+                <div className="stat-value" style={{ color: 'var(--danger-text)' }}>
+                  {wrongCount}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="field-group" style={{ gap: '6px' }}>
@@ -174,7 +186,7 @@ export function QuizStatsSidebar({
                 {d.level}
               </span>
               <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                {d.right}/{d.total} ({d.done} done)
+                {isSharedQuiz ? `${d.done}/${d.total} done` : `${d.right}/${d.total} (${d.done} done)`}
               </span>
             </div>
           ))}

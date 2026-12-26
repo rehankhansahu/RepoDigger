@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Clock, Mail, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock, Mail, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react';
 
 export function AssignedQuizzesBanner({ quizzes = [], onStartAssignedQuiz }) {
   if (!Array.isArray(quizzes) || quizzes.length === 0) return null;
@@ -62,7 +62,16 @@ export function AssignedQuizzesBanner({ quizzes = [], onStartAssignedQuiz }) {
                 </div>
 
                 <div>
-                  {isCompleted ? (
+                  {attempt?.retake_allowed ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onStartAssignedQuiz(quiz)}
+                    >
+                      <RotateCcw size={14} />
+                      <span>Retake Quiz</span>
+                    </button>
+                  ) : isCompleted ? (
                     <span className="badge badge-easy" style={{ padding: '7px 12px' }}>
                       <CheckCircle2 size={14} />
                       <span>

@@ -50,6 +50,20 @@ const adminSubmitAttemptMock = vi.fn(async (attemptId, note) => {
   return found || null;
 });
 
+const adminAllowRetakeMock = vi.fn(async (attemptId, note) => {
+  const found = mockSupabaseState.attempts.find((a) => a.id === attemptId);
+  if (found) {
+    found.retake_allowed = true;
+    found.admin_note = note || '';
+  }
+  return found || { id: attemptId, retake_allowed: true };
+});
+
+const getAttemptReviewMock = vi.fn(async (attemptId) => {
+  const found = mockSupabaseState.attempts.find((a) => a.id === attemptId) || null;
+  return found ? { attempt: found, questions: found.questions_snapshot || [] } : null;
+});
+
 const warnAndContinueAttemptMock = vi.fn(async (attemptId, { warningMessage, note } = {}) => {
   const found = mockSupabaseState.attempts.find((a) => a.id === attemptId);
   if (found) {
@@ -65,10 +79,10 @@ const completeQuizAttemptMock = vi.fn(async () => ({
   questions: [],
 }));
 
-const submitQuizAnswerMock = vi.fn(async ({ choice }) => ({
-  correct: choice === 'A',
-  correctAnswer: 'A',
-  explanation: 'Server verified explanation.',
+const submitQuizAnswerMock = vi.fn(async () => ({
+  saved: true,
+  answered_count: 1,
+  total: 1,
 }));
 
 const reportCheatingViolationMock = vi.fn(async (payload) => ({
@@ -165,6 +179,8 @@ vi.mock('../services/supabaseClient.js', () => ({
     return attempt ? { attempt, questions: [], quiz: null, deadline: null } : null;
   }),
   adminSubmitAttempt: (...args) => adminSubmitAttemptMock(...args),
+  adminAllowRetake: (...args) => adminAllowRetakeMock(...args),
+  getAttemptReview: (...args) => getAttemptReviewMock(...args),
   warnAndContinueAttempt: (...args) => warnAndContinueAttemptMock(...args),
   subscribeAttemptUpdates: vi.fn(() => () => {}),
   fetchAllQuizAttempts: vi.fn(async () => mockSupabaseState.attempts),
@@ -207,6 +223,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     mockSupabaseState.sharedQuizById = null;
     mockSupabaseState.existingAttempt = null;
     mockSupabaseState.readOnlyMode = false;
+    document.documentElement.requestFullscreen = vi.fn().mockResolvedValue(undefined);
     vi.clearAllMocks();
   });
 
@@ -969,15 +986,19 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
         questionId: 'q1',
         choice: 'A',
       });
-      expect(screen.getByText(/Server verified explanation\./i)).toBeInTheDocument();
+      expect(screen.getByText(/Answer Saved/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Server verified explanation\./i)).not.toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /View Final Results/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Yes, Submit Quiz/i }));
 
     await waitFor(() => {
       expect(completeQuizAttemptMock).toHaveBeenCalledWith({ attemptId: 'att_1' });
       expect(screen.getByText('100% Accuracy')).toBeInTheDocument();
+      expect(screen.getByText(/Server verified explanation\./i)).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /Retake Quiz/i })).not.toBeInTheDocument();
   });
 
   it('allows Admin ShareQuizPanel to generate different questions, assign specific email, and set specific time', async () => {
@@ -1240,5 +1261,154 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     expect(screen.getAllByRole('button', { name: /Warn & Continue/i })).toHaveLength(2);
     // Always shown for both terminated attempts in both panels (2 + 2 = 4)
     expect(screen.getAllByRole('button', { name: /Submit for student/i })).toHaveLength(4);
+  });
+
+  it('hides Retake Quiz for students on shared quizzes unless retake_allowed is true', () => {
+    const sampleQs = [
+      {
+        id: 'q1',
+        difficulty: 'Easy',
+        question: 'Q1?',
+        options: { A: 'Yes', B: 'No', C: 'Maybe', D: 'None' },
+        correctAnswer: 'A',
+        explanation: 'Because A.',
+        sourceFile: 'index.js',
+      },
+    ];
+    const { rerender } = render(
+      <ResultsStep
+        language="en"
+        repoFullName="demo/repo"
+        repoUrl="https://github.com/demo/repo"
+        questions={sampleQs}
+        submittedAnswers={{ q1: 'A' }}
+        serverScore={1}
+        serverTotal={1}
+        isSharedQuiz
+        retakeAllowed={false}
+        onRetakeQuiz={vi.fn()}
+        onGenerateNewQuiz={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole('button', { name: /Retake Quiz/i })).not.toBeInTheDocument();
+
+    rerender(
+      <ResultsStep
+        language="en"
+        repoFullName="demo/repo"
+        repoUrl="https://github.com/demo/repo"
+        questions={sampleQs}
+        submittedAnswers={{ q1: 'A' }}
+        serverScore={1}
+        serverTotal={1}
+        isSharedQuiz
+        retakeAllowed
+        onRetakeQuiz={vi.fn()}
+        onGenerateNewQuiz={vi.fn()}
+      />
+    );
+    expect(screen.getByRole('button', { name: /Retake Quiz/i })).toBeInTheDocument();
+  });
+
+  it('AttemptsMonitorTab shows Allow Retake and calls adminAllowRetake on confirm', async () => {
+    const attempts = [
+      {
+        id: 'att_done_1',
+        user_name: 'Ali',
+        user_email: 'ali@test.com',
+        quiz_title: 'Security Quiz',
+        repo_full_name: 'demo/sec',
+        score: 1,
+        total_questions: 2,
+        status: 'completed',
+        started_at: new Date().toISOString(),
+        retake_allowed: false,
+        retake_count: 0,
+      },
+    ];
+    render(<AttemptsMonitorTab attempts={attempts} sharedQuizzes={[]} canWarnResume />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Allow Retake/i }));
+    const noteInput = screen.getByLabelText(/Retake note for ali@test\.com/i);
+    fireEvent.change(noteInput, { target: { value: 'Try again carefully' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Retake/i }));
+
+    await waitFor(() => {
+      expect(adminAllowRetakeMock).toHaveBeenCalledWith('att_done_1', 'Try again carefully');
+    });
+  });
+
+  it('Start Proctored Quiz calls requestFullscreen before startQuizAttempt and blocks start if denied', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaExistingKey');
+    window.history.replaceState({}, '', '/?quiz=qz_fs_1');
+    mockSupabaseState.session = {
+      user: { id: 'u1', email: 'student@gmail.com', user_metadata: { full_name: 'Ali Student' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'u1',
+      email: 'student@gmail.com',
+      full_name: 'Ali Student',
+      role: 'user',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      blocked: false,
+    };
+    mockSupabaseState.sharedQuizById = {
+      id: 'qz_fs_1',
+      title: 'Fullscreen Proctored Quiz',
+      repo_full_name: 'demo/fs',
+      repo_url: 'https://github.com/demo/fs',
+      language: 'en',
+      strict_proctoring: true,
+      time_limit_minutes: 10,
+      is_active: true,
+      questions: [
+        {
+          id: 'q1',
+          difficulty: 'Easy',
+          question: 'Fullscreen check?',
+          options: { A: '1', B: '2', C: '3', D: '4' },
+          sourceFile: 'app.js',
+        },
+      ],
+    };
+
+    const callOrder = [];
+    const fsFailMock = vi.fn(async () => {
+      callOrder.push('requestFullscreen');
+      throw new Error('Permission denied');
+    });
+    document.documentElement.requestFullscreen = fsFailMock;
+    startQuizAttemptMock.mockImplementationOnce(async () => {
+      callOrder.push('startQuizAttempt');
+      return { id: 'att_fs_1', status: 'in_progress' };
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Start Proctored Quiz/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Proctored Quiz/i }));
+
+    await waitFor(() => {
+      expect(fsFailMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Fullscreen mode is required/i)).toBeInTheDocument();
+    });
+    expect(startQuizAttemptMock).not.toHaveBeenCalled();
+
+    // Now allow fullscreen and click Retry Fullscreen & Start
+    const fsOkMock = vi.fn(async () => {
+      callOrder.push('requestFullscreenOk');
+    });
+    document.documentElement.requestFullscreen = fsOkMock;
+    fireEvent.click(screen.getByRole('button', { name: /Retry Fullscreen/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Fullscreen check\?/i)).toBeInTheDocument();
+    });
+    expect(callOrder.indexOf('requestFullscreenOk')).toBeLessThan(callOrder.indexOf('startQuizAttempt'));
   });
 });

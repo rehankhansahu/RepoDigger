@@ -21,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  adminAllowRetake,
   adminSubmitAttempt,
   buildSharedQuizUrl,
   deleteQuizAttempt,
@@ -66,6 +67,12 @@ export function buildAttemptReportText(attempt, questions = []) {
   }
   if (attempt?.resolved_by) {
     lines.push(`Resolved By    : ${attempt.resolved_by}`);
+  }
+  if (Number(attempt?.retake_count || 0) > 0) {
+    lines.push(`Retake Count   : ${attempt.retake_count}`);
+  }
+  if (attempt?.retake_allowed) {
+    lines.push('Retake Allowed : Yes');
   }
 
   lines.push(
@@ -279,6 +286,9 @@ export function AttemptsMonitorTab({
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [resumingAttemptId, setResumingAttemptId] = useState('');
   const [submittingAttemptId, setSubmittingAttemptId] = useState('');
+  const [retakingAttemptId, setRetakingAttemptId] = useState('');
+  const [confirmRetakeId, setConfirmRetakeId] = useState('');
+  const [retakeNoteById, setRetakeNoteById] = useState({});
   const [notesById, setNotesById] = useState({});
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -381,6 +391,21 @@ export function AttemptsMonitorTab({
     }
   };
 
+  const handleAllowRetake = async (attempt) => {
+    setRetakingAttemptId(attempt.id);
+    try {
+      const note = (retakeNoteById[attempt.id] || '').trim();
+      await adminAllowRetake(attempt.id, note);
+      setConfirmRetakeId('');
+      onToast?.(`Retake allowed for ${attempt.user_name || attempt.user_email}.`);
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Could not allow retake.');
+    } finally {
+      setRetakingAttemptId('');
+    }
+  };
+
   return (
     <div className="card section-stack">
       <div className="row-between">
@@ -465,6 +490,10 @@ export function AttemptsMonitorTab({
                     >
                       {isCheating ? 'TERMINATED — CHEATING' : isCompleted ? 'Completed' : 'In Progress'}
                     </span>
+                    {a.retake_allowed && <span className="badge badge-blue">Retake allowed</span>}
+                    {Number(a.retake_count || 0) > 0 && (
+                      <span className="badge badge-neutral">Retake x {a.retake_count}</span>
+                    )}
                   </div>
                 </div>
 
@@ -549,6 +578,18 @@ export function AttemptsMonitorTab({
                       </span>
                     </button>
                   )}
+                  {(isCompleted || isCheating) && canWarnResume && !a.retake_allowed && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={retakingAttemptId === a.id}
+                      onClick={() => setConfirmRetakeId((prev) => (prev === a.id ? '' : a.id))}
+                      title="Allow this student to retake the quiz once (overwrites old attempt when started)"
+                    >
+                      <RotateCcw size={14} />
+                      <span>Allow Retake</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -578,6 +619,40 @@ export function AttemptsMonitorTab({
                     <span>Remove</span>
                   </button>
                 </div>
+
+                {confirmRetakeId === a.id && (
+                  <div className="card-subtle section-stack" style={{ marginTop: '6px' }}>
+                    <div style={{ fontSize: '0.84rem', fontWeight: 600 }}>
+                      Allow {a.user_name || a.user_email} to retake? Starting the retake will overwrite this attempt.
+                    </div>
+                    <input
+                      type="text"
+                      className="text-input"
+                      placeholder="Optional note for retake..."
+                      value={retakeNoteById[a.id] || ''}
+                      onChange={(e) => setRetakeNoteById((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                      aria-label={`Retake note for ${a.user_email}`}
+                    />
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={retakingAttemptId === a.id}
+                        onClick={() => handleAllowRetake(a)}
+                      >
+                        <Check size={14} />
+                        <span>{retakingAttemptId === a.id ? 'Allowing...' : 'Confirm Retake'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setConfirmRetakeId('')}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </article>
             );
           })}

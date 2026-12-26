@@ -632,6 +632,27 @@ export async function adminSubmitAttempt(attemptId, note = '') {
   return data;
 }
 
+export async function adminAllowRetake(attemptId, note = '') {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('admin_allow_retake', {
+    p_attempt_id: attemptId,
+    p_note: note || null,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getAttemptReview(attemptId) {
+  const supabase = getSupabase();
+  if (!supabase || !attemptId) return null;
+  const { data, error } = await supabase.rpc('get_attempt_review', {
+    p_attempt_id: attemptId,
+  });
+  if (error) throw error;
+  return data || null;
+}
+
 export async function warnAndContinueAttempt(
   attemptId,
   { warningMessage = '', note = '' } = {}

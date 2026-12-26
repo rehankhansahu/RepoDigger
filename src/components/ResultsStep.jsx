@@ -10,6 +10,11 @@ export function buildResultReportText({
   language,
   questions,
   submittedAnswers,
+  quizTitle = '',
+  studentName = '',
+  studentEmail = '',
+  violationReason = '',
+  retakeCount = 0,
 }) {
   const total = questions.length;
   const correctTotal = questions.filter((q) => submittedAnswers[q.id] === q.correctAnswer).length;
@@ -25,11 +30,16 @@ export function buildResultReportText({
     '============================================================',
     'REPODIGGER - QUIZ RESULT',
     '============================================================',
+    ...(quizTitle ? [`Quiz Title     : ${quizTitle}`] : []),
     `Repository     : ${repoFullName || 'N/A'}`,
     `Repository URL : ${resolvedUrl || 'N/A'}`,
+    ...(studentName ? [`Student        : ${studentName}`] : []),
+    ...(studentEmail ? [`Email          : ${studentEmail}`] : []),
     `Language       : ${language === 'hinglish' ? 'Roman Urdu' : 'English'}`,
     `Generated At   : ${new Date().toLocaleString()}`,
     `Final Score    : ${correctTotal} / ${total} (${percentage}%)`,
+    ...(violationReason ? [`Violation      : ${violationReason}`] : []),
+    ...(Number(retakeCount || 0) > 0 ? [`Retake Count   : ${retakeCount}`] : []),
     '',
     'Breakdown by Difficulty:',
   ];
@@ -85,6 +95,13 @@ export function ResultsStep({
   onRetakeQuiz,
   onGenerateNewQuiz,
   isProctored = false,
+  isSharedQuiz = false,
+  retakeAllowed = false,
+  quizTitle = '',
+  studentName = '',
+  studentEmail = '',
+  violationReason = '',
+  retakeCount = 0,
   isAdmin = false,
   user = null,
   onGenerateDifferentQuestions,
@@ -113,6 +130,11 @@ export function ResultsStep({
       language,
       questions,
       submittedAnswers,
+      quizTitle,
+      studentName,
+      studentEmail,
+      violationReason,
+      retakeCount,
     });
     const slug = (repoFullName || 'repo').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '');
     const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
@@ -192,7 +214,7 @@ export function ResultsStep({
 
         {/* Action Buttons */}
         <div className="chip-list" style={{ gap: '10px' }}>
-          {!isProctored && (
+          {((!isSharedQuiz && !isProctored) || (isSharedQuiz && retakeAllowed)) && (
             <button type="button" className="btn btn-secondary" onClick={onRetakeQuiz}>
               <RotateCcw size={16} />
               <span>{t(language, 'results.retakeBtn')}</span>
@@ -200,7 +222,7 @@ export function ResultsStep({
           )}
           <button type="button" className="btn btn-primary" onClick={onGenerateNewQuiz}>
             <Sparkles size={16} />
-            <span>{isProctored ? 'Back to User Portal' : t(language, 'results.newQuizBtn')}</span>
+            <span>{isProctored || isSharedQuiz ? 'Back to User Portal' : t(language, 'results.newQuizBtn')}</span>
           </button>
           <button type="button" className="btn btn-secondary" onClick={handleDownloadResult}>
             <Download size={16} />

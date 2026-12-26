@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react';
 
 /**
  * 1-Strike Anti-Cheat Proctoring Hook.
- * Immediately calls `onViolation(reason)` on the first tab switch, window blur,
- * copy/context-menu attempt, blocked DevTools shortcut, or fullscreen exit.
+ * Immediately calls `onViolation(reason)` on tab switch, window blur,
+ * copy/context-menu attempt, blocked DevTools shortcut, fullscreen exit,
+ * or restricted outside click — with a brief grace period on initial fullscreen entry.
  */
 export function useQuizProctoring({
   enabled = false,
@@ -13,6 +14,7 @@ export function useQuizProctoring({
 }) {
   const triggeredRef = useRef(false);
   const enteredFullscreenRef = useRef(false);
+  const graceUntilRef = useRef(0);
   const onViolationRef = useRef(onViolation);
 
   useEffect(() => {
@@ -23,11 +25,14 @@ export function useQuizProctoring({
     if (!enabled) {
       triggeredRef.current = false;
       enteredFullscreenRef.current = false;
+      graceUntilRef.current = 0;
       return;
     }
 
     triggeredRef.current = false;
-    enteredFullscreenRef.current = Boolean(document.fullscreenElement);
+    enteredFullscreenRef.current = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    // Avoid false triggers during browser fullscreen transition / permission prompt
+    graceUntilRef.current = Date.now() + 500;
 
     const triggerOnce = (reason) => {
       if (triggeredRef.current) return;
@@ -42,12 +47,12 @@ export function useQuizProctoring({
     };
 
     const handleWindowBlur = () => {
-      // Short microtask check avoids false positives when an internal element grabs focus
+      if (Date.now() < graceUntilRef.current) return;
       setTimeout(() => {
-        if (!triggeredRef.current && !document.hasFocus()) {
+        if (!triggeredRef.current && Date.now() >= graceUntilRef.current && !document.hasFocus()) {
           triggerOnce('Switched to another window or application (lost focus)');
         }
-      }, 80);
+      }, 90);
     };
 
     const handleContextMenu = (e) => {
@@ -83,9 +88,14 @@ export function useQuizProctoring({
     };
 
     const handleFullscreenChange = () => {
-      if (document.fullscreenElement) {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl) {
         enteredFullscreenRef.current = true;
-      } else if (requireFullscreenExitCheck && enteredFullscreenRef.current) {
+      } else if (
+        requireFullscreenExitCheck &&
+        enteredFullscreenRef.current &&
+        Date.now() >= graceUntilRef.current
+      ) {
         triggerOnce('Exited fullscreen mode during proctored quiz');
       }
     };
@@ -111,6 +121,7 @@ export function useQuizProctoring({
     document.addEventListener('cut', handleCopyOrCut);
     document.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     document.addEventListener('click', handleRestrictedClick, true);
 
     return () => {
@@ -121,6 +132,7 @@ export function useQuizProctoring({
       document.removeEventListener('cut', handleCopyOrCut);
       document.removeEventListener('keydown', handleKeyDown, true);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('click', handleRestrictedClick, true);
     };
   }, [enabled, requireFullscreenExitCheck, blockExternalClicks]);
