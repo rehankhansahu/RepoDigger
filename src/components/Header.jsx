@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { t } from '../utils/i18n.js';
 import { getGeminiQuotaSummary, useApiStats } from '../utils/apiStats.js';
+import { NotificationBell } from './NotificationBell.jsx';
 
 function RepoDiggerLogo() {
   return (
@@ -56,6 +57,13 @@ export function Header({
   onSignOut,
   onExitGuest,
   lockNavigation = false,
+  notifications = [],
+  unreadCount = 0,
+  notifMuted = false,
+  onToggleNotifMute,
+  onMarkAllNotifRead,
+  onSelectNotification,
+  onDismissNotification,
 }) {
   const apiStats = useApiStats();
   const [showStatusMenu, setShowStatusMenu] = useState(false);
@@ -206,18 +214,32 @@ export function Header({
             </div>
           )}
 
+          {user && (isAdmin || isTeacher) && !lockNavigation && (
+            <NotificationBell
+              notifications={notifications}
+              unreadCount={unreadCount}
+              muted={notifMuted}
+              onToggleMute={onToggleNotifMute}
+              onMarkAllRead={onMarkAllNotifRead}
+              onSelectNotification={onSelectNotification}
+              onDismissNotification={onDismissNotification}
+            />
+          )}
+
           {user && (isAdmin || isTeacher) && onSwitchPortal && !lockNavigation && (
             <>
               {!readOnlyMode && (
                 <>
-                  <button
-                    type="button"
-                    className={`icon-btn ${activePortal === 'user' ? 'active-status' : ''}`}
-                    onClick={() => onSwitchPortal('user')}
-                  >
-                    <User size={15} />
-                    <span>User Portal</span>
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className={`icon-btn ${activePortal === 'user' ? 'active-status' : ''}`}
+                      onClick={() => onSwitchPortal('user')}
+                    >
+                      <User size={15} />
+                      <span>User Portal</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`icon-btn ${activePortal === 'mentor' ? 'active-status' : ''}`}

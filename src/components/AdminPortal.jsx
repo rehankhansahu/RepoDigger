@@ -7,6 +7,7 @@ import {
   Cpu,
   Github,
   GraduationCap,
+  History,
   Link2,
   Loader2,
   Lock,
@@ -33,6 +34,8 @@ import { useApiStats } from '../utils/apiStats.js';
 import {
   AttemptsMonitorTab,
   LiveAlertsPanel,
+  LiveQuizzesTab,
+  QuizHistoryTab,
   SharedQuizzesTab,
   buildAttemptReportText,
   formatDateTime,
@@ -48,9 +51,18 @@ export function AdminPortal({
   readOnlyMode = false,
   onToggleReadOnlyMode,
   isTogglingReadOnly = false,
+  focusedAttemptId = '',
+  dismissedIds = [],
+  onDismissNotification,
 }) {
   const apiStats = useApiStats();
-  const [activeTab, setActiveTab] = useState('users'); // 'users' | 'attempts' | 'quizzes' | 'limits'
+  const [activeTab, setActiveTab] = useState('users'); // 'users' | 'attempts' | 'live' | 'history' | 'quizzes' | 'limits'
+
+  useEffect(() => {
+    if (focusedAttemptId) {
+      setActiveTab('history');
+    }
+  }, [focusedAttemptId]);
   const [profiles, setProfiles] = useState([]);
   const [restrictedEmails, setRestrictedEmails] = useState([]);
   const [sharedQuizzes, setSharedQuizzes] = useState([]);
@@ -352,6 +364,22 @@ export function AdminPortal({
         </button>
         <button
           type="button"
+          className={`step-pill clickable ${activeTab === 'live' ? 'active' : ''}`}
+          onClick={() => setActiveTab('live')}
+        >
+          <Activity size={15} />
+          <span>Live Quizzes</span>
+        </button>
+        <button
+          type="button"
+          className={`step-pill clickable ${activeTab === 'history' ? 'active' : ''}`}
+          onClick={() => setActiveTab('history')}
+        >
+          <History size={15} />
+          <span>History ({attempts.length})</span>
+        </button>
+        <button
+          type="button"
           className={`step-pill clickable ${activeTab === 'quizzes' ? 'active' : ''}`}
           onClick={() => setActiveTab('quizzes')}
         >
@@ -369,6 +397,33 @@ export function AdminPortal({
       </div>
 
       {/* Tab 1: Registered Users, Teacher Roles & Email Restrictions */}
+      {activeTab === 'live' && (
+        <LiveQuizzesTab
+          sharedQuizzes={sharedQuizzes}
+          attempts={attempts}
+          onReload={loadAdminData}
+          onError={setError}
+          onToast={showToast}
+          canWarnResume
+          dismissedIds={dismissedIds}
+          onDismissNotification={onDismissNotification}
+        />
+      )}
+
+      {activeTab === 'history' && (
+        <QuizHistoryTab
+          sharedQuizzes={sharedQuizzes}
+          attempts={attempts}
+          onReload={loadAdminData}
+          onError={setError}
+          onToast={showToast}
+          canWarnResume
+          initialAttemptId={focusedAttemptId}
+          dismissedIds={dismissedIds}
+          onDismissNotification={onDismissNotification}
+        />
+      )}
+
       {activeTab === 'users' && (
         <div className="card section-stack">
           <form className="card-subtle section-stack" style={{ gap: '10px' }} onSubmit={handleAddRestrictedEmail}>

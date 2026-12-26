@@ -30,6 +30,7 @@ export function ShareQuizPanel({
   user,
   onGenerateDifferentQuestions,
   onQuizShared,
+  onReturnToMentorDesk,
 }) {
   const [title, setTitle] = useState(`${repoFullName || 'Repository'} Quiz`);
   const [questionSource, setQuestionSource] = useState('same'); // 'same' | 'different'
@@ -498,19 +499,32 @@ export function ShareQuizPanel({
           )}
 
           {shareUrl && (
-            <div className="input-row" style={{ alignItems: 'center' }}>
-              <input
-                type="text"
-                readOnly
-                className="text-input mono"
-                value={shareUrl}
-                aria-label="Shareable student quiz URL"
-                onClick={(e) => e.currentTarget.select()}
-              />
-              <button type="button" className="btn btn-secondary" onClick={handleCopy}>
-                {copied ? <Check size={15} /> : <Copy size={15} />}
-                <span>{copied ? 'Copied!' : 'Copy URL'}</span>
-              </button>
+            <div className="section-stack" style={{ gap: '8px' }}>
+              <div className="input-row" style={{ alignItems: 'center' }}>
+                <input
+                  type="text"
+                  readOnly
+                  className="text-input mono"
+                  value={shareUrl}
+                  aria-label="Shareable student quiz URL"
+                  onClick={(e) => e.currentTarget.select()}
+                />
+                <button type="button" className="btn btn-secondary" onClick={handleCopy}>
+                  {copied ? <Check size={15} /> : <Copy size={15} />}
+                  <span>{copied ? 'Copied!' : 'Copy URL'}</span>
+                </button>
+              </div>
+              {onReturnToMentorDesk && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={onReturnToMentorDesk}
+                  >
+                    Back to Mentor Desk
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </>

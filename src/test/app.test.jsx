@@ -5,7 +5,12 @@ import { QuizStep } from '../components/QuizStep.jsx';
 import { QuizStatsSidebar } from '../components/QuizStatsSidebar.jsx';
 import { ResultsStep } from '../components/ResultsStep.jsx';
 import { ShareQuizPanel } from '../components/ShareQuizPanel.jsx';
-import { AttemptsMonitorTab, LiveAlertsPanel } from '../components/QuizManagementPanels.jsx';
+import {
+  AttemptsMonitorTab,
+  LiveAlertsPanel,
+  LiveQuizzesTab,
+  QuizHistoryTab,
+} from '../components/QuizManagementPanels.jsx';
 import { buildAttemptReportText } from '../components/AdminPortal.jsx';
 import {
   getFriendlyQuizError,
@@ -691,8 +696,8 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       expect(screen.getByText('API Architecture Quiz')).toBeInTheDocument();
     });
 
-    // Teacher sees User Portal and Mentor Desk buttons, but NOT Super Admin
-    expect(screen.getByRole('button', { name: /User Portal/i })).toBeInTheDocument();
+    // Non-admin Mentor sees Mentor Desk button, NOT User Portal or Super Admin
+    expect(screen.queryByRole('button', { name: /User Portal/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Mentor Desk/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
 
@@ -1410,5 +1415,187 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
       expect(screen.getByText(/Fullscreen check\?/i)).toBeInTheDocument();
     });
     expect(callOrder.indexOf('requestFullscreenOk')).toBeLessThan(callOrder.indexOf('startQuizAttempt'));
+  });
+
+  it('hides User Portal button in header for non-admin Mentor while keeping it for Super Admin', async () => {
+    window.history.replaceState({}, '', '/');
+    mockSupabaseState.sharedQuizById = null;
+    mockSupabaseState.existingAttempt = null;
+    mockSupabaseState.session = {
+      user: { id: 't1', email: 'mentor@gmail.com', user_metadata: { full_name: 'Mentor Ali' } },
+    };
+    mockSupabaseState.profile = {
+      id: 't1',
+      email: 'mentor@gmail.com',
+      full_name: 'Mentor Ali',
+      role: 'teacher',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: true,
+      blocked: false,
+    };
+
+    const { unmount } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Desk' })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /User Portal/i })).not.toBeInTheDocument();
+    unmount();
+
+    mockSupabaseState.session = {
+      user: { id: 'a1', email: 'sir@gmail.com', user_metadata: { full_name: 'Sir Admin' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'a1',
+      email: 'sir@gmail.com',
+      full_name: 'Sir Admin',
+      role: 'admin',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: true,
+      isTeacher: false,
+      blocked: false,
+    };
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /User Portal/i })).toBeInTheDocument();
+    });
+  });
+
+  it('NotificationBell shows unread count for terminated attempt and clears on Mark all as read', async () => {
+    window.history.replaceState({}, '', '/');
+    window.localStorage.clear();
+    mockSupabaseState.sharedQuizById = null;
+    mockSupabaseState.existingAttempt = null;
+    mockSupabaseState.session = {
+      user: { id: 't1', email: 'mentor@gmail.com', user_metadata: { full_name: 'Mentor Ali' } },
+    };
+    mockSupabaseState.profile = {
+      id: 't1',
+      email: 'mentor@gmail.com',
+      full_name: 'Mentor Ali',
+      role: 'teacher',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: true,
+      blocked: false,
+    };
+    mockSupabaseState.sharedQuizzes = [
+      { id: 'qz_m1', title: 'React Quiz', repo_full_name: 'demo/react', is_active: true, questions: [] },
+    ];
+    mockSupabaseState.attempts = [
+      {
+        id: 'att_bell_1',
+        quiz_id: 'qz_m1',
+        quiz_title: 'React Quiz',
+        user_name: 'Bilal',
+        user_email: 'bilal@test.com',
+        status: 'terminated_cheating',
+        violation_reason: 'Tab switch',
+        violated_at: new Date().toISOString(),
+        started_at: new Date().toISOString(),
+        score: 0,
+        total_questions: 3,
+      },
+    ];
+
+    render(<App />);
+    const bellBtn = await screen.findByRole('button', { name: /Notifications \(1 unread\)/i });
+    expect(bellBtn).toBeInTheDocument();
+
+    fireEvent.click(bellBtn);
+    expect(await screen.findByText(/Cheating detected: Tab switch/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Mark all as read/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Notifications$/i })).toBeInTheDocument();
+    });
+  });
+
+  it('LiveQuizzesTab lists not-started assigned emails and enforces Warn & Continue time check', () => {
+    const now = Date.now();
+    const quizzes = [
+      {
+        id: 'qz_live_1',
+        title: 'Live Node Quiz',
+        repo_full_name: 'demo/node',
+        is_active: true,
+        access_mode: 'specific',
+        assigned_emails: ['started@test.com', 'pending@test.com'],
+        schedule_mode: 'none',
+        time_limit_minutes: 10,
+        questions: [{ id: 'q1', difficulty: 'Easy', question: 'Q1?' }],
+      },
+    ];
+    const attempts = [
+      {
+        id: 'att_l1',
+        quiz_id: 'qz_live_1',
+        user_name: 'Started Student',
+        user_email: 'started@test.com',
+        status: 'terminated_cheating',
+        violation_reason: 'Window blur',
+        started_at: new Date(now - 2 * 60_000).toISOString(),
+        violated_at: new Date(now - 30_000).toISOString(),
+        time_limit_minutes: 10,
+        answers: {},
+        score: 0,
+        total_questions: 1,
+      },
+    ];
+
+    render(<LiveQuizzesTab sharedQuizzes={quizzes} attempts={attempts} canWarnResume />);
+    expect(screen.getByText(/Not started: 1/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /View Live Table/i }));
+    expect(screen.getByText('pending@test.com')).toBeInTheDocument();
+    expect(screen.getByText('Not started')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Warn & Continue/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Submit for student/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Allow Retake/i })).toBeEnabled();
+  });
+
+  it('QuizHistoryTab filters by search and cheating-only and disables Warn & Continue when expired', () => {
+    const now = Date.now();
+    const quizzes = [{ id: 'qz_h1', title: 'Python Quiz', time_limit_minutes: 5, questions: [] }];
+    const attempts = [
+      {
+        id: 'att_h1',
+        quiz_id: 'qz_h1',
+        quiz_title: 'Python Quiz',
+        user_name: 'Zain',
+        user_email: 'zain@test.com',
+        status: 'completed',
+        score: 4,
+        total_questions: 5,
+        started_at: new Date(now - 20 * 60_000).toISOString(),
+      },
+      {
+        id: 'att_h2',
+        quiz_id: 'qz_h1',
+        quiz_title: 'Python Quiz',
+        user_name: 'Hamza',
+        user_email: 'hamza@test.com',
+        status: 'terminated_cheating',
+        violation_reason: 'Exited fullscreen',
+        score: 1,
+        total_questions: 5,
+        time_limit_minutes: 5,
+        started_at: new Date(now - 10 * 60_000).toISOString(),
+      },
+    ];
+
+    render(<QuizHistoryTab sharedQuizzes={quizzes} attempts={attempts} canWarnResume />);
+    fireEvent.change(screen.getByLabelText(/Search history/i), { target: { value: 'hamza' } });
+    expect(screen.queryByText('zain@test.com')).not.toBeInTheDocument();
+    expect(screen.getByText('hamza@test.com')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('hamza@test.com'));
+    const warnBtn = screen.getByRole('button', { name: /Warn & Continue/i });
+    expect(warnBtn).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Submit for student/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Allow Retake/i })).toBeEnabled();
   });
 });

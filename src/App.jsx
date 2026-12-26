@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Loader2, Lock, LogOut } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ArrowLeft, Loader2, Lock, LogOut, ShieldAlert } from 'lucide-react';
 import { Header } from './components/Header.jsx';
 import { Stepper, STEP_ORDER } from './components/Stepper.jsx';
 import { SettingsStep } from './components/SettingsStep.jsx';
@@ -13,6 +13,7 @@ import { ResultsStep } from './components/ResultsStep.jsx';
 import { AuthStep } from './components/AuthStep.jsx';
 import { AdminPortal } from './components/AdminPortal.jsx';
 import { MentorDesk } from './components/MentorDesk.jsx';
+import { ShareQuizPanel } from './components/ShareQuizPanel.jsx';
 import { AssignedQuizzesBanner } from './components/AssignedQuizzesBanner.jsx';
 import { useQuizProctoring } from './hooks/useQuizProctoring.js';
 
@@ -46,6 +47,8 @@ import { buildProjectMap } from './services/projectMapper.js';
 import { generateRepoQuiz } from './services/quizPipeline.js';
 import {
   completeQuizAttempt,
+  fetchAdminSharedQuizzes,
+  fetchAllQuizAttempts,
   fetchAndSyncUserProfile,
   fetchAppSettings,
   fetchAssignedQuizzesForUser,
@@ -62,9 +65,17 @@ import {
   signOutUser,
   startQuizAttempt,
   submitQuizAnswer,
+  subscribeAdminUpdates,
   subscribeAppSettings,
   subscribeAttemptUpdates,
 } from './services/supabaseClient.js';
+import {
+  deriveNotifications,
+  getUnreadCount,
+  loadNotificationPrefs,
+  playAlertBeep,
+  saveNotificationPrefs,
+} from './utils/notifications.js';
 import {
   clearActiveAttemptSession,
   getFriendlyQuizError,
@@ -113,6 +124,15 @@ export function App() {
   const [userProfile, setUserProfile] = useState(null);
   const [authError, setAuthError] = useState('');
   const [activePortal, setActivePortal] = useState('user');
+  const [mentorGeneratorMode, setMentorGeneratorMode] = useState(false);
+  const [focusedAttemptId, setFocusedAttemptId] = useState('');
+  const [notifQuizzes, setNotifQuizzes] = useState([]);
+  const [notifAttempts, setNotifAttempts] = useState([]);
+  const [notifPrefs, setNotifPrefs] = useState({ lastSeenAt: 0, muted: false, dismissedIds: [] });
+  const [notifToast, setNotifToast] = useState('');
+  const seenCheatingIdsRef = useRef(new Set());
+  const notifInitializedRef = useRef(false);
+  const hasInteractedRef = useRef(false);
   const [guestMode, setGuestMode] = useState(false);
   const [readOnlyMode, setReadOnlyModeState] = useState(false);
   const [isTogglingReadOnly, setIsTogglingReadOnly] = useState(false);
@@ -1159,6 +1179,122 @@ export function App() {
   const effectivePortal = readOnlyMode && isAdmin ? 'admin' : activePortal;
   const lockNav = isRunning || proctoringEnabled;
 
+  useEffect(() => {
+    const markInteracted = () => {
+      hasInteractedRef.current = true;
+    };
+    window.addEventListener('pointerdown', markInteracted, { once: true });
+    window.addEventListener('keydown', markInteracted, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', markInteracted);
+      window.removeEventListener('keydown', markInteracted);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    setNotifPrefs(loadNotificationPrefs(session.user.id));
+    seenCheatingIdsRef.current = new Set();
+    notifInitializedRef.current = false;
+  }, [session?.user?.id]);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!isAuthenticated || !canMentor || !session?.user?.id) return;
+    try {
+      const quizzes = await fetchAdminSharedQuizzes(isAdmin ? {} : { createdBy: session.user.id });
+      const quizIds = isAdmin ? null : quizzes.map((q) => q.id);
+      const atts = await fetchAllQuizAttempts(isAdmin ? {} : { quizIds });
+      setNotifQuizzes(quizzes);
+      setNotifAttempts(atts);
+
+      const currentCheating = atts.filter((a) => a.status === 'terminated_cheating');
+      if (!notifInitializedRef.current) {
+        currentCheating.forEach((a) => seenCheatingIdsRef.current.add(a.id));
+        notifInitializedRef.current = true;
+      } else {
+        for (const a of currentCheating) {
+          if (!seenCheatingIdsRef.current.has(a.id)) {
+            seenCheatingIdsRef.current.add(a.id);
+            const msg = `Cheating detected: ${a.user_name || a.user_email} (${a.violation_reason || 'Violation'})`;
+            setNotifToast(msg);
+            setTimeout(() => setNotifToast(''), 5000);
+            if (!notifPrefs.muted && hasInteractedRef.current) {
+              playAlertBeep();
+            }
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification('RepoDigger Cheating Alert', { body: msg });
+              } catch {
+                // Ignore Notification errors
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore silent notification polling errors
+    }
+  }, [isAuthenticated, canMentor, isAdmin, session?.user?.id, notifPrefs.muted]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !canMentor) return undefined;
+    refreshNotifications();
+    const unsub = subscribeAdminUpdates({
+      onAttemptChange: () => {
+        refreshNotifications();
+      },
+    });
+    const poll = setInterval(refreshNotifications, 15000);
+    return () => {
+      unsub();
+      clearInterval(poll);
+    };
+  }, [isAuthenticated, canMentor, refreshNotifications]);
+
+  const notifications = useMemo(
+    () => deriveNotifications(notifAttempts, notifQuizzes, notifPrefs.dismissedIds),
+    [notifAttempts, notifQuizzes, notifPrefs.dismissedIds]
+  );
+
+  const unreadCount = useMemo(
+    () => getUnreadCount(notifications, notifPrefs.lastSeenAt),
+    [notifications, notifPrefs.lastSeenAt]
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = canMentor && unreadCount > 0 ? `(${unreadCount}) RepoDigger` : 'RepoDigger';
+  }, [canMentor, unreadCount]);
+
+  const handleToggleNotifMute = () => {
+    if (!session?.user?.id) return;
+    const next = { ...notifPrefs, muted: !notifPrefs.muted };
+    setNotifPrefs(next);
+    saveNotificationPrefs(session.user.id, next);
+  };
+
+  const handleMarkAllNotifRead = () => {
+    if (!session?.user?.id) return;
+    const next = { ...notifPrefs, lastSeenAt: Date.now() };
+    setNotifPrefs(next);
+    saveNotificationPrefs(session.user.id, next);
+  };
+
+  const handleDismissNotification = (attemptId) => {
+    if (!session?.user?.id || !attemptId) return;
+    if (notifPrefs.dismissedIds.includes(attemptId)) return;
+    const next = { ...notifPrefs, dismissedIds: [...notifPrefs.dismissedIds, attemptId] };
+    setNotifPrefs(next);
+    saveNotificationPrefs(session.user.id, next);
+  };
+
+  const handleSelectNotification = (notif) => {
+    if (!notif?.attemptId) return;
+    setFocusedAttemptId(notif.attemptId);
+    setMentorGeneratorMode(false);
+    setActivePortal(isAdmin ? 'admin' : 'mentor');
+  };
+
   return (
     <div className="app-shell">
       <Header
@@ -1166,8 +1302,14 @@ export function App() {
         onToggleTheme={handleToggleTheme}
         onOpenSettings={() => {
           if (!lockNav && !readOnlyMode) {
-            setActivePortal('user');
-            setCurrentStep('settings');
+            if (isTeacher && !isAdmin) {
+              setActivePortal('mentor');
+              setMentorGeneratorMode(true);
+              setCurrentStep('settings');
+            } else {
+              setActivePortal('user');
+              setCurrentStep('settings');
+            }
           }
         }}
         onLogoClick={() => {
@@ -1176,6 +1318,7 @@ export function App() {
               setActivePortal('admin');
               return;
             }
+            setMentorGeneratorMode(false);
             setActivePortal(isAdmin ? 'admin' : isTeacher ? 'mentor' : 'user');
             setCurrentStep(geminiKey ? 'repo' : 'settings');
           }
@@ -1189,13 +1332,23 @@ export function App() {
         onSwitchPortal={(portal) => {
           if (lockNav || readOnlyMode) return;
           if (portal === 'admin' && isAdmin) {
+            setMentorGeneratorMode(false);
             setActivePortal('admin');
           } else if (portal === 'mentor' && canMentor) {
+            setMentorGeneratorMode(false);
             setActivePortal('mentor');
-          } else {
+          } else if (isAdmin) {
+            setMentorGeneratorMode(false);
             setActivePortal('user');
           }
         }}
+        notifications={notifications}
+        unreadCount={unreadCount}
+        notifMuted={notifPrefs.muted}
+        onToggleNotifMute={handleToggleNotifMute}
+        onMarkAllNotifRead={handleMarkAllNotifRead}
+        onSelectNotification={handleSelectNotification}
+        onDismissNotification={handleDismissNotification}
         onSignOut={session?.user ? handleSignOut : null}
         onExitGuest={
           isGuestUser
@@ -1210,6 +1363,12 @@ export function App() {
 
       <main className="app-main">
         <div className={`container ${showQuizSidebar ? 'container-wide' : ''}`}>
+          {notifToast && (
+            <div className="alert alert-danger" role="alert" style={{ marginBottom: '12px' }}>
+              <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+              <span>{notifToast}</span>
+            </div>
+          )}
           {authLoading ? (
             <section className="card" style={{ maxWidth: '520px', margin: '24px auto', textAlign: 'center' }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)' }}>
@@ -1283,7 +1442,13 @@ export function App() {
               onToggleReadOnlyMode={handleToggleReadOnlyMode}
               isTogglingReadOnly={isTogglingReadOnly}
               onRefreshGitHubLimit={refreshGitHubRateLimit}
-              onOpenMentorDesk={() => setActivePortal('mentor')}
+              onOpenMentorDesk={() => {
+                setMentorGeneratorMode(false);
+                setActivePortal('mentor');
+              }}
+              focusedAttemptId={focusedAttemptId}
+              dismissedIds={notifPrefs.dismissedIds}
+              onDismissNotification={handleDismissNotification}
               onGoToGenerator={() => {
                 if (readOnlyMode) return;
                 clearSharedQuizUrlParam();
@@ -1292,19 +1457,138 @@ export function App() {
               }}
             />
           ) : effectivePortal === 'mentor' && canMentor ? (
-            <MentorDesk
-              currentUser={session.user}
-              onGoToGenerator={(prefillRepoUrl = '') => {
-                clearSharedQuizUrlParam();
-                setActivePortal('user');
-                if (typeof prefillRepoUrl === 'string' && prefillRepoUrl.trim()) {
-                  setRepoUrl(prefillRepoUrl.trim());
-                  setCurrentStep(geminiKey ? 'mode' : 'settings');
-                } else {
-                  setCurrentStep(geminiKey ? 'repo' : 'settings');
-                }
-              }}
-            />
+            mentorGeneratorMode && !isAdmin ? (
+              <section className="section-stack">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setMentorGeneratorMode(false)}
+                  >
+                    <ArrowLeft size={14} />
+                    <span>{t(language, 'mentorDesk.backToDesk')}</span>
+                  </button>
+                </div>
+
+                <Stepper
+                  currentStep={currentStep === 'quiz' || currentStep === 'results' ? 'results' : currentStep}
+                  maxReachableIndex={maxReachableIndex}
+                  onSelectStep={(step) => {
+                    if (!lockNav && step !== 'quiz' && step !== 'results') setCurrentStep(step);
+                  }}
+                  language="en"
+                />
+
+                {currentStep === 'settings' && (
+                  <SettingsStep
+                    language="en"
+                    geminiKey={geminiKey}
+                    githubToken={githubToken}
+                    selectedModel={selectedModel}
+                    onSaveGeminiKey={handleSaveGeminiKey}
+                    onRemoveGeminiKey={handleRemoveGeminiKey}
+                    onSaveGithubToken={handleSaveGithubToken}
+                    onRemoveGithubToken={handleRemoveGithubToken}
+                    onSelectModel={handleSelectModel}
+                    onContinue={() => setCurrentStep('repo')}
+                  />
+                )}
+
+                {currentStep === 'repo' && (
+                  <RepoStep
+                    language="en"
+                    repoUrl={repoUrl}
+                    onChangeRepoUrl={setRepoUrl}
+                    githubToken={githubToken}
+                    onGoSettings={() => setCurrentStep('settings')}
+                    onBack={() => setCurrentStep('settings')}
+                    onContinue={() => setCurrentStep('mode')}
+                  />
+                )}
+
+                {currentStep === 'mode' && (
+                  <ModeStep
+                    language="en"
+                    mode={mode}
+                    customTotal={customTotal}
+                    customCounts={customCounts}
+                    onSelectMode={setMode}
+                    onChangeCustomTotal={setCustomTotal}
+                    onChangeCustomCounts={setCustomCounts}
+                    onBack={() => setCurrentStep('repo')}
+                    onContinue={() => setCurrentStep('language')}
+                  />
+                )}
+
+                {currentStep === 'language' && (
+                  <LanguageStep
+                    language={language}
+                    onSelectLanguage={handleSelectLanguage}
+                    onBack={() => setCurrentStep('mode')}
+                    onGenerate={startGeneration}
+                  />
+                )}
+
+                {currentStep === 'generate' && (
+                  <GenerateStep
+                    language={language}
+                    progress={progress}
+                    error={generationError}
+                    isRunning={isRunning}
+                    onCancel={handleCancelGeneration}
+                    onRetry={startGeneration}
+                    onGoSettings={() => setCurrentStep('settings')}
+                    onGoRepo={() => setCurrentStep('repo')}
+                  />
+                )}
+
+                {(currentStep === 'quiz' || currentStep === 'results') && (
+                  <div className="card section-stack">
+                    <div>
+                      <h3 className="card-title" style={{ marginBottom: '4px' }}>
+                        {t(language, 'mentorDesk.publishReadyTitle')}
+                      </h3>
+                      <p className="field-hint" style={{ margin: 0 }}>
+                        {t(language, 'mentorDesk.publishReadyDesc')} ({questions.length} questions)
+                      </p>
+                    </div>
+                    <ShareQuizPanel
+                      repoFullName={projectMap?.repoInfo?.fullName || repoUrl}
+                      repoUrl={projectMap?.repoInfo?.canonicalUrl || repoUrl}
+                      language={language}
+                      questions={questions}
+                      user={session?.user || null}
+                      onGenerateDifferentQuestions={
+                        projectMap ? handleGenerateDifferentQuestionsForShare : null
+                      }
+                      onQuizShared={() => refreshNotifications()}
+                      onReturnToMentorDesk={() => setMentorGeneratorMode(false)}
+                    />
+                  </div>
+                )}
+              </section>
+            ) : (
+              <MentorDesk
+                currentUser={session.user}
+                focusedAttemptId={focusedAttemptId}
+                dismissedIds={notifPrefs.dismissedIds}
+                onDismissNotification={handleDismissNotification}
+                onGoToGenerator={(prefillRepoUrl = '') => {
+                  clearSharedQuizUrlParam();
+                  if (typeof prefillRepoUrl === 'string' && prefillRepoUrl.trim()) {
+                    setRepoUrl(prefillRepoUrl.trim());
+                    setCurrentStep(geminiKey ? 'mode' : 'settings');
+                  } else {
+                    setCurrentStep(geminiKey ? 'repo' : 'settings');
+                  }
+                  if (isAdmin) {
+                    setActivePortal('user');
+                  } else {
+                    setMentorGeneratorMode(true);
+                  }
+                }}
+              />
+            )
           ) : sharedQuizLoading ? (
             <section className="card" style={{ maxWidth: '520px', margin: '24px auto', textAlign: 'center' }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)' }}>

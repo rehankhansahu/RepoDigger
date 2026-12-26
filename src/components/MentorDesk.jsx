@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   FolderGit2,
   GraduationCap,
+  History,
   Link2,
   Plus,
   RefreshCw,
@@ -15,7 +17,13 @@ import {
   fetchAllQuizAttempts,
   subscribeAdminUpdates,
 } from '../services/supabaseClient.js';
-import { AttemptsMonitorTab, LiveAlertsPanel, SharedQuizzesTab } from './QuizManagementPanels.jsx';
+import {
+  AttemptsMonitorTab,
+  LiveAlertsPanel,
+  LiveQuizzesTab,
+  QuizHistoryTab,
+  SharedQuizzesTab,
+} from './QuizManagementPanels.jsx';
 
 export const MENTOR_DEMO_REPOS = [
   {
@@ -32,14 +40,26 @@ export const MENTOR_DEMO_REPOS = [
   },
 ];
 
-export function MentorDesk({ currentUser, onGoToGenerator }) {
-  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'attempts'
+export function MentorDesk({
+  currentUser,
+  onGoToGenerator,
+  focusedAttemptId = '',
+  dismissedIds = [],
+  onDismissNotification,
+}) {
+  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'live' | 'history' | 'attempts'
   const [sharedQuizzes, setSharedQuizzes] = useState([]);
   const [attempts, setAttempts] = useState([]);
   const [selectedDemoRepo, setSelectedDemoRepo] = useState(MENTOR_DEMO_REPOS[0].url);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+
+  useEffect(() => {
+    if (focusedAttemptId) {
+      setActiveTab('history');
+    }
+  }, [focusedAttemptId]);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -214,6 +234,22 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
         </button>
         <button
           type="button"
+          className={`step-pill clickable ${activeTab === 'live' ? 'active' : ''}`}
+          onClick={() => setActiveTab('live')}
+        >
+          <Activity size={15} />
+          <span>Live Quizzes</span>
+        </button>
+        <button
+          type="button"
+          className={`step-pill clickable ${activeTab === 'history' ? 'active' : ''}`}
+          onClick={() => setActiveTab('history')}
+        >
+          <History size={15} />
+          <span>History ({attempts.length})</span>
+        </button>
+        <button
+          type="button"
           className={`step-pill clickable ${activeTab === 'attempts' ? 'active' : ''}`}
           onClick={() => setActiveTab('attempts')}
         >
@@ -235,6 +271,33 @@ export function MentorDesk({ currentUser, onGoToGenerator }) {
           onError={setError}
           onToast={showToast}
           title="My Published Quiz URLs"
+        />
+      )}
+
+      {activeTab === 'live' && (
+        <LiveQuizzesTab
+          sharedQuizzes={sharedQuizzes}
+          attempts={attempts}
+          onReload={loadMentorData}
+          onError={setError}
+          onToast={showToast}
+          canWarnResume
+          dismissedIds={dismissedIds}
+          onDismissNotification={onDismissNotification}
+        />
+      )}
+
+      {activeTab === 'history' && (
+        <QuizHistoryTab
+          sharedQuizzes={sharedQuizzes}
+          attempts={attempts}
+          onReload={loadMentorData}
+          onError={setError}
+          onToast={showToast}
+          canWarnResume
+          initialAttemptId={focusedAttemptId}
+          dismissedIds={dismissedIds}
+          onDismissNotification={onDismissNotification}
         />
       )}
 

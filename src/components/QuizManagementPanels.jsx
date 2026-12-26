@@ -13,6 +13,7 @@ import {
   Mail,
   Plus,
   RotateCcw,
+  Search,
   Send,
   ShieldAlert,
   Trash2,
@@ -989,6 +990,828 @@ export function SharedQuizzesTab({
               </div>
             );
           })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function buildLiveQuizReportText(quiz, quizAttempts = [], notStartedEmails = [], nowMs = Date.now()) {
+  const lines = [
+    '============================================================',
+    'REPODIGGER - LIVE QUIZ REPORT',
+    '============================================================',
+    `Quiz Title     : ${quiz?.title || 'Quiz'}`,
+    `Repository     : ${quiz?.repo_full_name || 'N/A'}`,
+    `Generated At   : ${new Date(nowMs).toLocaleString()}`,
+    `Total Attempts : ${quizAttempts.length}`,
+    `Not Started    : ${notStartedEmails.length}`,
+    '',
+  ];
+  for (const a of quizAttempts) {
+    const answeredCount = a?.answers ? Object.keys(a.answers).length : 0;
+    const totalQs = a?.total_questions ?? (Array.isArray(quiz?.questions) ? quiz.questions.length : 0);
+    const remMs = getRemainingAttemptMs(a, nowMs, quiz);
+    lines.push(
+      `- ${a.user_name || a.user_email} (${a.user_email}) | ${a.status} | Answered ${answeredCount}/${totalQs}` +
+        (a.status === 'completed' ? ` | Score ${a.score}/${totalQs}` : '') +
+        (remMs !== null && a.status !== 'completed' ? ` | Left ${formatRemainingClock(remMs)}` : '') +
+        (a.violation_reason ? ` | Violation: ${a.violation_reason}` : '')
+    );
+  }
+  for (const email of notStartedEmails) {
+    lines.push(`- ${email} | Not started`);
+  }
+  return lines.join('\n');
+}
+
+export function LiveQuizzesTab({
+  sharedQuizzes = [],
+  attempts = [],
+  onReload,
+  onError,
+  onToast,
+  canWarnResume = true,
+  dismissedIds = [],
+  onDismissNotification,
+}) {
+  const [expandedQuizId, setExpandedQuizId] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [busyId, setBusyId] = useState('');
+  const [notesById, setNotesById] = useState({});
+  const [confirmSubmitId, setConfirmSubmitId] = useState('');
+
+  const liveQuizzes = useMemo(() => {
+    return sharedQuizzes.filter((q) => {
+      if (!q?.is_active) return false;
+      const sched = getQuizScheduleStatus(q, nowMs);
+      return sched.state !== 'ended';
+    });
+  }, [sharedQuizzes, nowMs]);
+
+  useEffect(() => {
+    if (liveQuizzes.length === 0) return undefined;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [liveQuizzes.length]);
+
+  const handleAction = async (fn, attemptId, successMsg) => {
+    setBusyId(attemptId);
+    try {
+      await fn();
+      setConfirmSubmitId('');
+      onToast?.(successMsg);
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Action failed.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  return (
+    <div className="card section-stack">
+      <div className="row-between">
+        <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
+          Live Quizzes ({liveQuizzes.length})
+        </h3>
+      </div>
+
+      {liveQuizzes.length === 0 ? (
+        <p className="field-hint">No active live quizzes right now.</p>
+      ) : (
+        <div className="admin-list">
+          {liveQuizzes.map((qz) => {
+            const qAttempts = attempts.filter((a) => a.quiz_id === qz.id);
+            const attemptedEmails = new Set(
+              qAttempts.map((a) => (a.user_email || '').toLowerCase()).filter(Boolean)
+            );
+            const notStartedEmails =
+              qz.access_mode === 'specific' && Array.isArray(qz.assigned_emails)
+                ? qz.assigned_emails.filter((e) => !attemptedEmails.has((e || '').toLowerCase()))
+                : [];
+            const inProgressCount = qAttempts.filter((a) => a.status === 'in_progress').length;
+            const completedCount = qAttempts.filter((a) => a.status === 'completed').length;
+            const terminatedCount = qAttempts.filter((a) => a.status === 'terminated_cheating').length;
+            const isExpanded = expandedQuizId === qz.id;
+            const totalQs = Array.isArray(qz.questions) ? qz.questions.length : 0;
+            const sched = getQuizScheduleStatus(qz, nowMs);
+
+            return (
+              <article key={qz.id} className="review-item section-stack" style={{ gap: '10px' }}>
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span>{qz.title}</span>
+                      <span className="badge badge-neutral">
+                        {qz.access_mode === 'specific'
+                          ? `${qz.assigned_emails?.length || 0} students`
+                          : 'Everyone'}
+                      </span>
+                      <span className="badge badge-blue">
+                        {sched.state === 'not_started'
+                          ? 'Not started'
+                          : qz.schedule_mode === 'window' && qz.starts_at && qz.ends_at
+                            ? `${formatLocalDateTime(qz.starts_at)} – ${formatLocalDateTime(qz.ends_at)}`
+                            : 'No schedule (Open)'}
+                      </span>
+                    </div>
+                    <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                      {qz.repo_full_name}
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                      <span className="badge badge-neutral">Not started: {notStartedEmails.length}</span>
+                      <span className="badge badge-blue">In progress: {inProgressCount}</span>
+                      <span className="badge badge-easy">Completed: {completedCount}</span>
+                      <span className={`badge ${terminatedCount > 0 ? 'badge-hard' : 'badge-neutral'}`}>
+                        Terminated: {terminatedCount}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        const slug = (qz.title || 'quiz').replace(/[^a-zA-Z0-9_-]+/g, '-');
+                        downloadTextFile(
+                          `${slug}-live-report.txt`,
+                          buildLiveQuizReportText(qz, qAttempts, notStartedEmails, nowMs)
+                        );
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Live Report (.txt)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setExpandedQuizId((prev) => (prev === qz.id ? '' : qz.id))}
+                    >
+                      <Eye size={14} />
+                      <span>{isExpanded ? 'Hide Students' : 'View Live Table'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="admin-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                      <thead>
+                        <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-subtle)' }}>
+                          <th style={{ padding: '6px' }}>Name</th>
+                          <th style={{ padding: '6px' }}>Email</th>
+                          <th style={{ padding: '6px' }}>Status</th>
+                          <th style={{ padding: '6px' }}>Answered</th>
+                          <th style={{ padding: '6px' }}>Time Left</th>
+                          <th style={{ padding: '6px' }}>Score</th>
+                          <th style={{ padding: '6px' }}>Violation / Warn</th>
+                          <th style={{ padding: '6px' }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {qAttempts.map((a) => {
+                          const answeredCount = a?.answers ? Object.keys(a.answers).length : 0;
+                          const qTotal = a.total_questions || totalQs;
+                          const remMs = getRemainingAttemptMs(a, nowMs, qz);
+                          const isCheating = a.status === 'terminated_cheating';
+                          const isCompleted = a.status === 'completed';
+                          const canWarn = isCheating && canWarnResume && (remMs === null || remMs > 0);
+                          const isDismissed = dismissedIds.includes(a.id);
+
+                          return (
+                            <tr key={a.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                              <td style={{ padding: '6px', fontWeight: 600 }}>{a.user_name || '—'}</td>
+                              <td className="mono" style={{ padding: '6px' }}>{a.user_email}</td>
+                              <td style={{ padding: '6px' }}>
+                                <span
+                                  className={`badge ${
+                                    isCheating ? 'badge-hard' : isCompleted ? 'badge-easy' : 'badge-medium'
+                                  }`}
+                                >
+                                  {isCheating ? 'Terminated' : isCompleted ? 'Completed' : 'In Progress'}
+                                </span>
+                              </td>
+                              <td className="mono" style={{ padding: '6px' }}>{answeredCount} / {qTotal}</td>
+                              <td className="mono" style={{ padding: '6px' }}>
+                                {isCompleted
+                                  ? 'Done'
+                                  : remMs === null
+                                    ? 'No limit'
+                                    : remMs > 0
+                                      ? formatRemainingClock(remMs)
+                                      : 'Expired'}
+                              </td>
+                              <td className="mono" style={{ padding: '6px' }}>
+                                {isCompleted ? `${a.score} / ${qTotal}` : '—'}
+                              </td>
+                              <td style={{ padding: '6px' }}>
+                                {a.violation_reason ? `${a.violation_reason} ` : ''}
+                                {Number(a.warning_count || 0) > 0 ? `(Warn: ${a.warning_count})` : ''}
+                              </td>
+                              <td style={{ padding: '6px' }}>
+                                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                  {isCheating && canWarnResume && (
+                                    <input
+                                      type="text"
+                                      className="text-input"
+                                      style={{ maxWidth: '130px', padding: '4px 6px', fontSize: '0.76rem' }}
+                                      placeholder="Note..."
+                                      value={notesById[a.id] || ''}
+                                      onChange={(e) => setNotesById((p) => ({ ...p, [a.id]: e.target.value }))}
+                                    />
+                                  )}
+                                  {isCheating && canWarnResume && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      disabled={!canWarn || busyId === a.id}
+                                      title={!canWarn ? 'Background time expired' : 'Warn & Continue'}
+                                      onClick={() =>
+                                        handleAction(
+                                          () =>
+                                            warnAndContinueAttempt(a.id, {
+                                              note: (notesById[a.id] || '').trim(),
+                                            }),
+                                          a.id,
+                                          `Warning sent to ${a.user_email}.`
+                                        )
+                                      }
+                                    >
+                                      Warn &amp; Continue
+                                    </button>
+                                  )}
+                                  {isCheating && canWarnResume && (
+                                    confirmSubmitId === a.id ? (
+                                      <button
+                                        type="button"
+                                        className="btn btn-danger-outline btn-sm"
+                                        disabled={busyId === a.id}
+                                        onClick={() =>
+                                          handleAction(
+                                            () => adminSubmitAttempt(a.id, (notesById[a.id] || '').trim()),
+                                            a.id,
+                                            `Submitted quiz for ${a.user_email}.`
+                                          )
+                                        }
+                                      >
+                                        Confirm Submit
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn btn-danger-outline btn-sm"
+                                        onClick={() => setConfirmSubmitId(a.id)}
+                                      >
+                                        Submit for student
+                                      </button>
+                                    )
+                                  )}
+                                  {(isCompleted || isCheating) && canWarnResume && !a.retake_allowed && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      disabled={busyId === a.id}
+                                      onClick={() =>
+                                        handleAction(
+                                          () => adminAllowRetake(a.id, (notesById[a.id] || '').trim()),
+                                          a.id,
+                                          `Retake allowed for ${a.user_email}.`
+                                        )
+                                      }
+                                    >
+                                      Allow Retake
+                                    </button>
+                                  )}
+                                  {isCheating && !isDismissed && onDismissNotification && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      onClick={() => onDismissNotification(a.id)}
+                                    >
+                                      Mark Resolved
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => {
+                                      const qs =
+                                        Array.isArray(a.questions_snapshot) && a.questions_snapshot.length > 0
+                                          ? a.questions_snapshot
+                                          : qz.questions || [];
+                                      const slug = (a.user_email || 'student').replace(/[^a-zA-Z0-9_-]+/g, '-');
+                                      downloadTextFile(`${slug}-attempt.txt`, buildAttemptReportText(a, qs));
+                                    }}
+                                  >
+                                    <Download size={12} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {notStartedEmails.map((email) => (
+                          <tr key={`ns-${email}`} style={{ borderBottom: '1px solid var(--border-subtle)', opacity: 0.8 }}>
+                            <td style={{ padding: '6px' }}>—</td>
+                            <td className="mono" style={{ padding: '6px' }}>{email}</td>
+                            <td style={{ padding: '6px' }}>
+                              <span className="badge badge-neutral">Not started</span>
+                            </td>
+                            <td className="mono" style={{ padding: '6px' }}>0 / {totalQs}</td>
+                            <td style={{ padding: '6px' }}>—</td>
+                            <td style={{ padding: '6px' }}>—</td>
+                            <td style={{ padding: '6px' }}>—</td>
+                            <td style={{ padding: '6px' }}>—</td>
+                          </tr>
+                        ))}
+                        {qAttempts.length === 0 && notStartedEmails.length === 0 && (
+                          <tr>
+                            <td colSpan={8} style={{ padding: '10px', color: 'var(--text-muted)' }}>
+                              No students have started this quiz yet.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function QuizHistoryTab({
+  sharedQuizzes = [],
+  attempts = [],
+  onReload,
+  onError,
+  onToast,
+  canWarnResume = true,
+  initialAttemptId = '',
+  dismissedIds = [],
+  onDismissNotification,
+}) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [quizFilter, setQuizFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'completed' | 'terminated_cheating' | 'timed_out' | 'in_progress'
+  const [cheatingOnly, setCheatingOnly] = useState(false);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortBy, setSortBy] = useState('date_desc');
+  const [visibleLimit, setVisibleLimit] = useState(25);
+  const [selectedAttemptId, setSelectedAttemptId] = useState(initialAttemptId || '');
+  const [actionNote, setActionNote] = useState('');
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialAttemptId) {
+      setSelectedAttemptId(initialAttemptId);
+      setConfirmSubmit(false);
+    }
+  }, [initialAttemptId]);
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = attempts.filter((a) => {
+      if (quizFilter !== 'all' && a.quiz_id !== quizFilter) return false;
+      if (cheatingOnly && a.status !== 'terminated_cheating') return false;
+      if (statusFilter === 'timed_out') {
+        if (!a.timed_out) return false;
+      } else if (statusFilter !== 'all' && a.status !== statusFilter) {
+        return false;
+      }
+      if (dateFrom) {
+        const startMs = new Date(`${dateFrom}T00:00:00`).getTime();
+        if (new Date(a.started_at || 0).getTime() < startMs) return false;
+      }
+      if (dateTo) {
+        const endMs = new Date(`${dateTo}T23:59:59`).getTime();
+        if (new Date(a.started_at || 0).getTime() > endMs) return false;
+      }
+      if (q) {
+        const hay = `${a.user_name || ''} ${a.user_email || ''} ${a.quiz_title || ''} ${a.repo_full_name || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'date_asc') return new Date(a.started_at || 0) - new Date(b.started_at || 0);
+      if (sortBy === 'score_desc') return (b.score ?? 0) - (a.score ?? 0);
+      if (sortBy === 'score_asc') return (a.score ?? 0) - (b.score ?? 0);
+      return new Date(b.started_at || 0) - new Date(a.started_at || 0);
+    });
+  }, [attempts, searchQuery, quizFilter, statusFilter, cheatingOnly, dateFrom, dateTo, sortBy]);
+
+  const selectedAttempt = useMemo(
+    () => attempts.find((a) => a.id === selectedAttemptId) || null,
+    [attempts, selectedAttemptId]
+  );
+
+  const resolveQuestions = (attempt) => {
+    if (Array.isArray(attempt?.questions_snapshot) && attempt.questions_snapshot.length > 0) {
+      return attempt.questions_snapshot;
+    }
+    const qz = sharedQuizzes.find((item) => item.id === attempt?.quiz_id);
+    return Array.isArray(qz?.questions) ? qz.questions : [];
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Student',
+      'Email',
+      'Quiz',
+      'Repo',
+      'Status',
+      'Score',
+      'Total',
+      'Started',
+      'Finished',
+      'Violation',
+      'Warnings',
+      'Retakes',
+      'Resolution',
+    ];
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = filtered.map((a) =>
+      [
+        a.user_name || '',
+        a.user_email || '',
+        a.quiz_title || '',
+        a.repo_full_name || '',
+        a.status || '',
+        a.score ?? 0,
+        a.total_questions ?? 0,
+        a.started_at || '',
+        a.completed_at || '',
+        a.violation_reason || '',
+        a.warning_count ?? 0,
+        a.retake_count ?? 0,
+        a.resolution || '',
+      ]
+        .map(esc)
+        .join(',')
+    );
+    downloadTextFile('quiz-history.csv', [headers.join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  const handleExportAllTxt = () => {
+    const content = filtered.map((a) => buildAttemptReportText(a, resolveQuestions(a))).join('\n\n');
+    downloadTextFile('quiz-history.txt', content || 'No matching attempts.');
+  };
+
+  const runAttemptAction = async (fn, msg) => {
+    setBusy(true);
+    try {
+      await fn();
+      setConfirmSubmit(false);
+      onToast?.(msg);
+      await onReload?.();
+    } catch (err) {
+      onError?.(err?.message || 'Action failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const visibleRows = filtered.slice(0, visibleLimit);
+
+  return (
+    <div className="card section-stack">
+      <div className="row-between">
+        <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
+          Quiz History ({filtered.length})
+        </h3>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportAllTxt}>
+            <Download size={14} />
+            <span>Export all (.txt)</span>
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
+            <Download size={14} />
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gap: '8px', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+        <div style={{ position: 'relative' }}>
+          <input
+            type="text"
+            className="text-input"
+            placeholder="Search student, email, quiz..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search history"
+          />
+        </div>
+        <select
+          className="select-input"
+          value={quizFilter}
+          onChange={(e) => setQuizFilter(e.target.value)}
+          aria-label="Filter by quiz"
+        >
+          <option value="all">All Quizzes</option>
+          {sharedQuizzes.map((qz) => (
+            <option key={qz.id} value={qz.id}>
+              {qz.title}
+            </option>
+          ))}
+        </select>
+        <select
+          className="select-input"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          aria-label="Filter by status"
+        >
+          <option value="all">All Statuses</option>
+          <option value="completed">Completed</option>
+          <option value="terminated_cheating">Terminated (Cheating)</option>
+          <option value="timed_out">Timed Out</option>
+          <option value="in_progress">In Progress</option>
+        </select>
+        <select
+          className="select-input"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value)}
+          aria-label="Sort history"
+        >
+          <option value="date_desc">Newest First</option>
+          <option value="date_asc">Oldest First</option>
+          <option value="score_desc">Highest Score</option>
+          <option value="score_asc">Lowest Score</option>
+        </select>
+        <input
+          type="date"
+          className="text-input"
+          value={dateFrom}
+          onChange={(e) => setDateFrom(e.target.value)}
+          aria-label="From date"
+        />
+        <input
+          type="date"
+          className="text-input"
+          value={dateTo}
+          onChange={(e) => setDateTo(e.target.value)}
+          aria-label="To date"
+        />
+      </div>
+
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', cursor: 'pointer' }}>
+        <input
+          type="checkbox"
+          checked={cheatingOnly}
+          onChange={(e) => setCheatingOnly(e.target.checked)}
+        />
+        <span>Cheating only</span>
+      </label>
+
+      {filtered.length === 0 ? (
+        <p className="field-hint">No matching attempts found in history.</p>
+      ) : (
+        <>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="admin-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+              <thead>
+                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-subtle)' }}>
+                  <th style={{ padding: '6px' }}>Student</th>
+                  <th style={{ padding: '6px' }}>Email</th>
+                  <th style={{ padding: '6px' }}>Quiz</th>
+                  <th style={{ padding: '6px' }}>Repo</th>
+                  <th style={{ padding: '6px' }}>Status</th>
+                  <th style={{ padding: '6px' }}>Score</th>
+                  <th style={{ padding: '6px' }}>Started</th>
+                  <th style={{ padding: '6px' }}>Finished</th>
+                  <th style={{ padding: '6px' }}>Violation</th>
+                  <th style={{ padding: '6px' }}>Warn / Retake</th>
+                  <th style={{ padding: '6px' }}>Resolution</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((a) => {
+                  const isCheating = a.status === 'terminated_cheating';
+                  const isCompleted = a.status === 'completed';
+                  return (
+                    <tr
+                      key={a.id}
+                      onClick={() => {
+                        setSelectedAttemptId(a.id);
+                        setConfirmSubmit(false);
+                      }}
+                      style={{
+                        borderBottom: '1px solid var(--border-subtle)',
+                        cursor: 'pointer',
+                        background: selectedAttemptId === a.id ? 'var(--bg-subtle, rgba(59,130,246,0.08))' : undefined,
+                      }}
+                    >
+                      <td style={{ padding: '6px', fontWeight: 600 }}>{a.user_name || '—'}</td>
+                      <td className="mono" style={{ padding: '6px' }}>{a.user_email}</td>
+                      <td style={{ padding: '6px' }}>{a.quiz_title || 'Quiz'}</td>
+                      <td className="mono" style={{ padding: '6px' }}>{a.repo_full_name || '—'}</td>
+                      <td style={{ padding: '6px' }}>
+                        <span className={`badge ${isCheating ? 'badge-hard' : isCompleted ? 'badge-easy' : 'badge-medium'}`}>
+                          {isCheating ? 'Terminated' : isCompleted ? (a.timed_out ? 'Timed Out' : 'Completed') : 'In Progress'}
+                        </span>
+                      </td>
+                      <td className="mono" style={{ padding: '6px' }}>{a.score ?? 0} / {a.total_questions ?? 0}</td>
+                      <td style={{ padding: '6px' }}>{formatDateTime(a.started_at)}</td>
+                      <td style={{ padding: '6px' }}>{formatDateTime(a.completed_at)}</td>
+                      <td style={{ padding: '6px' }}>{a.violation_reason || '—'}</td>
+                      <td className="mono" style={{ padding: '6px' }}>{a.warning_count ?? 0} / {a.retake_count ?? 0}</td>
+                      <td style={{ padding: '6px' }}>{a.resolution || '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {filtered.length > visibleLimit && (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setVisibleLimit((n) => n + 25)}
+              >
+                Load more ({filtered.length - visibleLimit} remaining)
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {selectedAttempt && (
+        <div
+          className="card-subtle section-stack"
+          style={{ border: '1.5px solid var(--primary-500)', marginTop: '8px' }}
+          role="region"
+          aria-label="History Attempt Detail"
+        >
+          <div className="row-between">
+            <div>
+              <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
+                {selectedAttempt.user_name || selectedAttempt.user_email} — {selectedAttempt.quiz_title || 'Quiz'}
+              </h4>
+              <div className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                {selectedAttempt.user_email} · Score {selectedAttempt.score ?? 0} / {selectedAttempt.total_questions ?? 0}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const slug = (selectedAttempt.user_email || 'student').replace(/[^a-zA-Z0-9_-]+/g, '-');
+                  downloadTextFile(
+                    `${slug}-attempt-report.txt`,
+                    buildAttemptReportText(selectedAttempt, resolveQuestions(selectedAttempt))
+                  );
+                }}
+              >
+                <Download size={14} />
+                <span>Download .txt</span>
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedAttemptId('')}>
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+
+          {canWarnResume && (selectedAttempt.status === 'terminated_cheating' || selectedAttempt.status === 'completed') && (
+            <div className="section-stack" style={{ gap: '8px' }}>
+              <input
+                type="text"
+                className="text-input"
+                placeholder="Optional note for student..."
+                value={actionNote}
+                onChange={(e) => setActionNote(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {selectedAttempt.status === 'terminated_cheating' && (() => {
+                  const qz = sharedQuizzes.find((q) => q.id === selectedAttempt.quiz_id) || null;
+                  const remMs = getRemainingAttemptMs(selectedAttempt, Date.now(), qz);
+                  const canWarn = remMs === null || remMs > 0;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={!canWarn || busy}
+                        title={!canWarn ? 'Background time expired' : 'Warn & Continue'}
+                        onClick={() =>
+                          runAttemptAction(
+                            () => warnAndContinueAttempt(selectedAttempt.id, { note: actionNote.trim() }),
+                            `Warning sent to ${selectedAttempt.user_email}.`
+                          )
+                        }
+                      >
+                        <RotateCcw size={14} />
+                        <span>
+                          Warn &amp; Continue{remMs !== null && remMs > 0 ? ` (${formatRemainingClock(remMs)})` : !canWarn ? ' (Expired)' : ''}
+                        </span>
+                      </button>
+                      {confirmSubmit ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          disabled={busy}
+                          onClick={() =>
+                            runAttemptAction(
+                              () => adminSubmitAttempt(selectedAttempt.id, actionNote.trim()),
+                              `Submitted quiz for ${selectedAttempt.user_email}.`
+                            )
+                          }
+                        >
+                          Confirm Submit
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          disabled={busy}
+                          onClick={() => setConfirmSubmit(true)}
+                        >
+                          <Send size={14} />
+                          <span>Submit for student</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
+                {!selectedAttempt.retake_allowed && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={busy}
+                    onClick={() =>
+                      runAttemptAction(
+                        () => adminAllowRetake(selectedAttempt.id, actionNote.trim()),
+                        `Retake allowed for ${selectedAttempt.user_email}.`
+                      )
+                    }
+                  >
+                    <RotateCcw size={14} />
+                    <span>Allow Retake</span>
+                  </button>
+                )}
+                {selectedAttempt.status === 'terminated_cheating' &&
+                  !dismissedIds.includes(selectedAttempt.id) &&
+                  onDismissNotification && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onDismissNotification(selectedAttempt.id)}
+                    >
+                      <Check size={14} />
+                      <span>Mark Resolved</span>
+                    </button>
+                  )}
+              </div>
+            </div>
+          )}
+
+          {selectedAttempt.status === 'completed' && (
+            <div className="section-stack" style={{ gap: '8px' }}>
+              {resolveQuestions(selectedAttempt).map((q, idx) => {
+                const choice = selectedAttempt.answers?.[q.id];
+                return (
+                  <div key={q.id || idx} className="card" style={{ padding: '10px', fontSize: '0.84rem' }}>
+                    <div style={{ fontWeight: 700 }}>Q{idx + 1}. {q.question}</div>
+                    <div style={{ color: 'var(--text-secondary)', marginTop: '4px' }}>
+                      Student: <strong>{choice ? `${choice}. ${q.options?.[choice] || ''}` : 'Not answered'}</strong> · Correct:{' '}
+                      <strong style={{ color: 'var(--success-text)' }}>
+                        {q.correctAnswer}. {q.options?.[q.correctAnswer] || ''}
+                      </strong>
+                    </div>
+                    {q.explanation && (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        {q.explanation}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
