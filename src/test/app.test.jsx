@@ -692,14 +692,18 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Mentor Desk' })).toBeInTheDocument();
-      expect(screen.getByText('API Architecture Quiz')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
     });
 
-    // Non-admin Mentor sees Mentor Desk button, NOT User Portal or Super Admin
+    // Non-admin Mentor sees NO User Portal, NO Mentor Desk switcher, NO Super Admin
     expect(screen.queryByRole('button', { name: /User Portal/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Mentor Desk/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mentor Desk/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
+
+    // Secondary My Quiz Links shows published quiz
+    fireEvent.click(screen.getByRole('button', { name: /Manage My Quiz Links/i }));
+    expect(await screen.findByText('API Architecture Quiz')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back to Mentor Home/i }));
 
     // Permanent demo repo dropdown includes all 3 repos and launches demo quiz
     window.localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, 'AIzaDemoKey');
@@ -740,7 +744,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Mentor Desk' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
       expect(screen.getByLabelText(/Demo Repositories/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
@@ -1436,11 +1440,28 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
       blocked: false,
     };
 
+    mockSupabaseState.assignedQuizzes = [
+      { id: 'qz_assigned_1', title: 'Assigned Student Quiz', questions: [] },
+    ];
     const { unmount } = render(<App />);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Mentor Desk' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /User Portal/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mentor Desk/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Assigned to You/i)).not.toBeInTheDocument();
+
+    // Three Mentor Home cards
+    expect(screen.getByText('Generate Quiz')).toBeInTheDocument();
+    expect(screen.getByText('Running Quizzes')).toBeInTheDocument();
+    expect(screen.getByText('Quiz History')).toBeInTheDocument();
+
+    // Clicking Generate Quiz opens wizard without student banner
+    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Back to Mentor Home/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Assigned to You/i)).not.toBeInTheDocument();
     unmount();
 
     mockSupabaseState.session = {
@@ -1546,15 +1567,19 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
       },
     ];
 
-    render(<LiveQuizzesTab sharedQuizzes={quizzes} attempts={attempts} canWarnResume />);
-    expect(screen.getByText(/Not started: 1/i)).toBeInTheDocument();
+    render(<LiveQuizzesTab sharedQuizzes={quizzes} attempts={attempts} canWarnResume onDismissNotification={vi.fn()} />);
+    expect(screen.getByRole('region', { name: /Flagged for Cheating/i })).toBeInTheDocument();
+    expect(screen.getByText(/Not Started: 1/i)).toBeInTheDocument();
+
+    // Pinned section has all 4 buttons
+    expect(screen.getAllByRole('button', { name: /Warn & Continue/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('button', { name: /Submit for Student/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('button', { name: /Allow Retake/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('button', { name: /Dismiss Alert/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /View Live Table/i }));
     expect(screen.getByText('pending@test.com')).toBeInTheDocument();
-    expect(screen.getByText('Not started')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Warn & Continue/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Submit for student/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Allow Retake/i })).toBeEnabled();
+    expect(screen.getByText('Not Started')).toBeInTheDocument();
   });
 
   it('QuizHistoryTab filters by search and cheating-only and disables Warn & Continue when expired', () => {
@@ -1588,6 +1613,9 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     ];
 
     render(<QuizHistoryTab sharedQuizzes={quizzes} attempts={attempts} canWarnResume />);
+    expect(screen.getAllByText('Completed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Terminated (Cheating)').length).toBeGreaterThanOrEqual(1);
+
     fireEvent.change(screen.getByLabelText(/Search history/i), { target: { value: 'hamza' } });
     expect(screen.queryByText('zain@test.com')).not.toBeInTheDocument();
     expect(screen.getByText('hamza@test.com')).toBeInTheDocument();
@@ -1595,7 +1623,7 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     fireEvent.click(screen.getByText('hamza@test.com'));
     const warnBtn = screen.getByRole('button', { name: /Warn & Continue/i });
     expect(warnBtn).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Submit for student/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Submit for Student/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Allow Retake/i })).toBeEnabled();
   });
 });

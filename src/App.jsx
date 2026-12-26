@@ -126,6 +126,7 @@ export function App() {
   const [activePortal, setActivePortal] = useState('user');
   const [mentorGeneratorMode, setMentorGeneratorMode] = useState(false);
   const [focusedAttemptId, setFocusedAttemptId] = useState('');
+  const [focusedMentorView, setFocusedMentorView] = useState('');
   const [notifQuizzes, setNotifQuizzes] = useState([]);
   const [notifAttempts, setNotifAttempts] = useState([]);
   const [notifPrefs, setNotifPrefs] = useState({ lastSeenAt: 0, muted: false, dismissedIds: [] });
@@ -1291,6 +1292,7 @@ export function App() {
   const handleSelectNotification = (notif) => {
     if (!notif?.attemptId) return;
     setFocusedAttemptId(notif.attemptId);
+    setFocusedMentorView(notif.type === 'cheating' ? 'running' : 'history');
     setMentorGeneratorMode(false);
     setActivePortal(isAdmin ? 'admin' : 'mentor');
   };
@@ -1543,34 +1545,30 @@ export function App() {
                 )}
 
                 {(currentStep === 'quiz' || currentStep === 'results') && (
-                  <div className="card section-stack">
-                    <div>
-                      <h3 className="card-title" style={{ marginBottom: '4px' }}>
-                        {t(language, 'mentorDesk.publishReadyTitle')}
-                      </h3>
-                      <p className="field-hint" style={{ margin: 0 }}>
-                        {t(language, 'mentorDesk.publishReadyDesc')} ({questions.length} questions)
-                      </p>
-                    </div>
-                    <ShareQuizPanel
-                      repoFullName={projectMap?.repoInfo?.fullName || repoUrl}
-                      repoUrl={projectMap?.repoInfo?.canonicalUrl || repoUrl}
-                      language={language}
-                      questions={questions}
-                      user={session?.user || null}
-                      onGenerateDifferentQuestions={
-                        projectMap ? handleGenerateDifferentQuestionsForShare : null
-                      }
-                      onQuizShared={() => refreshNotifications()}
-                      onReturnToMentorDesk={() => setMentorGeneratorMode(false)}
-                    />
-                  </div>
+                  <ResultsStep
+                    language={language}
+                    repoFullName={projectMap?.repoInfo?.fullName || repoUrl}
+                    repoUrl={projectMap?.repoInfo?.canonicalUrl || repoUrl}
+                    questions={questions}
+                    submittedAnswers={submittedAnswers}
+                    onRetakeQuiz={() => {}}
+                    onGenerateNewQuiz={() => setMentorGeneratorMode(false)}
+                    isMentorMode
+                    onBackToMentorHome={() => setMentorGeneratorMode(false)}
+                    onQuizShared={() => refreshNotifications()}
+                    isAdmin={canMentor}
+                    user={session?.user || null}
+                    onGenerateDifferentQuestions={
+                      projectMap ? handleGenerateDifferentQuestionsForShare : null
+                    }
+                  />
                 )}
               </section>
             ) : (
               <MentorDesk
                 currentUser={session.user}
                 focusedAttemptId={focusedAttemptId}
+                focusedView={focusedMentorView}
                 dismissedIds={notifPrefs.dismissedIds}
                 onDismissNotification={handleDismissNotification}
                 onGoToGenerator={(prefillRepoUrl = '') => {
@@ -1622,7 +1620,7 @@ export function App() {
             </section>
           ) : (
             <>
-              {!activeSharedQuiz && (currentStep === 'settings' || currentStep === 'repo') && (
+              {!activeSharedQuiz && (!isTeacher || isAdmin) && (currentStep === 'settings' || currentStep === 'repo') && (
                 <AssignedQuizzesBanner
                   quizzes={assignedQuizzes}
                   onStartAssignedQuiz={openSharedQuiz}

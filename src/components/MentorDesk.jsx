@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   FolderGit2,
@@ -17,9 +18,8 @@ import {
   fetchAllQuizAttempts,
   subscribeAdminUpdates,
 } from '../services/supabaseClient.js';
+import { getQuizScheduleStatus } from '../utils/quizAccess.js';
 import {
-  AttemptsMonitorTab,
-  LiveAlertsPanel,
   LiveQuizzesTab,
   QuizHistoryTab,
   SharedQuizzesTab,
@@ -44,10 +44,11 @@ export function MentorDesk({
   currentUser,
   onGoToGenerator,
   focusedAttemptId = '',
+  focusedView = '',
   dismissedIds = [],
   onDismissNotification,
 }) {
-  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'live' | 'history' | 'attempts'
+  const [mentorView, setMentorView] = useState('home'); // 'home' | 'running' | 'history' | 'links'
   const [sharedQuizzes, setSharedQuizzes] = useState([]);
   const [attempts, setAttempts] = useState([]);
   const [selectedDemoRepo, setSelectedDemoRepo] = useState(MENTOR_DEMO_REPOS[0].url);
@@ -56,10 +57,13 @@ export function MentorDesk({
   const [toast, setToast] = useState('');
 
   useEffect(() => {
-    if (focusedAttemptId) {
-      setActiveTab('history');
+    if (focusedView === 'running' || focusedView === 'history' || focusedView === 'links') {
+      setMentorView(focusedView);
+    } else if (focusedAttemptId) {
+      const target = attempts.find((a) => a.id === focusedAttemptId);
+      setMentorView(target?.status === 'completed' ? 'history' : 'running');
     }
-  }, [focusedAttemptId]);
+  }, [focusedAttemptId, focusedView, attempts]);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -90,115 +94,29 @@ export function MentorDesk({
         loadMentorData();
       },
     });
-    return unsubscribe;
+    const poll = setInterval(loadMentorData, 15000);
+    return () => {
+      unsubscribe();
+      clearInterval(poll);
+    };
   }, [loadMentorData]);
 
-  const cheatingCount = useMemo(
-    () => attempts.filter((a) => a.status === 'terminated_cheating').length,
-    [attempts]
-  );
+  const runningCount = useMemo(() => {
+    const now = Date.now();
+    return sharedQuizzes.filter((q) => {
+      if (!q?.is_active) return false;
+      const sched = getQuizScheduleStatus(q, now);
+      return sched.state !== 'ended' || attempts.some((a) => a.quiz_id === q.id && a.status === 'in_progress');
+    }).length;
+  }, [sharedQuizzes, attempts]);
 
-  const avgScorePct = useMemo(() => {
-    const completed = attempts.filter((a) => a.total_questions > 0);
-    if (completed.length === 0) return '—';
-    const sum = completed.reduce((acc, a) => acc + (a.score / a.total_questions) * 100, 0);
-    return `${Math.round(sum / completed.length)}%`;
-  }, [attempts]);
+  const flaggedCount = useMemo(
+    () => attempts.filter((a) => a.status === 'terminated_cheating' && !dismissedIds.includes(a.id)).length,
+    [attempts, dismissedIds]
+  );
 
   return (
     <section className="section-stack">
-      <div className="card portal-hero-mentor">
-        <div className="row-between" style={{ marginBottom: '16px' }}>
-          <div>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <span className="badge badge-mentor">
-                <GraduationCap size={13} />
-                <span>Mentor Desk</span>
-              </span>
-              <span className="badge badge-neutral mono">{currentUser?.email}</span>
-            </div>
-            <h2 className="card-title">Mentor Desk</h2>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={loadMentorData} disabled={isLoading}>
-              <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
-              <span>Refresh</span>
-            </button>
-            <button type="button" className="btn btn-mentor btn-sm" onClick={() => onGoToGenerator?.('')}>
-              <Plus size={15} />
-              <span>Generate Repo Quiz &amp; URL</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Saved Demo Repositories Selector */}
-        <div
-          className="card-subtle"
-          style={{
-            marginBottom: '16px',
-            display: 'grid',
-            gap: '8px',
-            border: '1.5px solid var(--primary-300, var(--border-subtle))',
-          }}
-        >
-          <label
-            htmlFor="mentor-demo-repo-select"
-            className="field-label"
-            style={{ justifyContent: 'flex-start', gap: '6px' }}
-          >
-            <FolderGit2 size={15} style={{ color: 'var(--primary-600)' }} />
-            <span>Demo Repositories</span>
-          </label>
-          <div className="input-row">
-            <select
-              id="mentor-demo-repo-select"
-              className="select-input mono"
-              value={selectedDemoRepo}
-              onChange={(e) => setSelectedDemoRepo(e.target.value)}
-            >
-              {MENTOR_DEMO_REPOS.map((repo) => (
-                <option key={repo.url} value={repo.url}>
-                  {repo.label} — {repo.url}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onGoToGenerator?.(selectedDemoRepo)}
-            >
-              <span>Start Demo Quiz</span>
-              <ArrowRight size={15} />
-            </button>
-          </div>
-        </div>
-
-        <div className="stats-grid">
-          <div className="stat-tile">
-            <div className="stat-label">My Quiz URLs</div>
-            <div className="stat-value">{sharedQuizzes.length}</div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Student Attempts</div>
-            <div className="stat-value">{attempts.length}</div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Cheating Alerts</div>
-            <div
-              className="stat-value"
-              style={{ color: cheatingCount > 0 ? 'var(--danger-text)' : 'var(--success-text)' }}
-            >
-              {cheatingCount}
-            </div>
-          </div>
-          <div className="stat-tile">
-            <div className="stat-label">Avg. Score</div>
-            <div className="stat-value">{avgScorePct}</div>
-          </div>
-        </div>
-      </div>
-
       {error && (
         <div className="alert alert-danger" role="alert">
           <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -213,104 +131,211 @@ export function MentorDesk({
         </div>
       )}
 
-      {activeTab !== 'attempts' && (
-        <LiveAlertsPanel
-          attempts={attempts}
-          sharedQuizzes={sharedQuizzes}
-          onReload={loadMentorData}
-          onError={setError}
-          onToast={showToast}
-        />
-      )}
+      {mentorView === 'home' ? (
+        <>
+          <div className="card portal-hero-mentor">
+            <div className="row-between" style={{ marginBottom: '16px' }}>
+              <div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <span className="badge badge-mentor">
+                    <GraduationCap size={13} />
+                    <span>Mentor Desk</span>
+                  </span>
+                  <span className="badge badge-neutral mono">{currentUser?.email}</span>
+                </div>
+                <h2 className="card-title">Mentor Home</h2>
+              </div>
 
-      <div className="admin-tabs">
-        <button
-          type="button"
-          className={`step-pill clickable ${activeTab === 'quizzes' ? 'active' : ''}`}
-          onClick={() => setActiveTab('quizzes')}
-        >
-          <Link2 size={15} />
-          <span>My Quiz URLs ({sharedQuizzes.length})</span>
-        </button>
-        <button
-          type="button"
-          className={`step-pill clickable ${activeTab === 'live' ? 'active' : ''}`}
-          onClick={() => setActiveTab('live')}
-        >
-          <Activity size={15} />
-          <span>Live Quizzes</span>
-        </button>
-        <button
-          type="button"
-          className={`step-pill clickable ${activeTab === 'history' ? 'active' : ''}`}
-          onClick={() => setActiveTab('history')}
-        >
-          <History size={15} />
-          <span>History ({attempts.length})</span>
-        </button>
-        <button
-          type="button"
-          className={`step-pill clickable ${activeTab === 'attempts' ? 'active' : ''}`}
-          onClick={() => setActiveTab('attempts')}
-        >
-          <ShieldAlert size={15} />
-          <span>Student Attempts &amp; Alerts ({attempts.length})</span>
-          {cheatingCount > 0 && (
-            <span className="badge badge-hard" style={{ padding: '1px 6px', fontSize: '0.7rem' }}>
-              {cheatingCount}
-            </span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={loadMentorData} disabled={isLoading}>
+                <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            {/* Three Primary Mentor Home Cards */}
+            <div className="portal-grid">
+              <button
+                type="button"
+                className="portal-card"
+                style={{ textAlign: 'left', cursor: 'pointer' }}
+                onClick={() => onGoToGenerator?.('')}
+              >
+                <div className="portal-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Plus size={18} style={{ color: 'var(--primary-600)' }} />
+                  <span>Generate Quiz</span>
+                </div>
+                <p className="portal-card-desc">
+                  Create a new quiz from a GitHub repository and share it with a link.
+                </p>
+                <span className="btn btn-mentor btn-sm" style={{ marginTop: 'auto', width: 'fit-content' }}>
+                  <span>Open Generator</span>
+                  <ArrowRight size={14} />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="portal-card"
+                style={{ textAlign: 'left', cursor: 'pointer' }}
+                onClick={() => setMentorView('running')}
+              >
+                <div className="portal-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <Activity size={18} style={{ color: 'var(--primary-600)' }} />
+                  <span>Running Quizzes</span>
+                  <span className="badge badge-blue">{runningCount} Live</span>
+                  {flaggedCount > 0 && (
+                    <span className="badge badge-hard">
+                      <ShieldAlert size={12} />
+                      <span>{flaggedCount} Flagged</span>
+                    </span>
+                  )}
+                </div>
+                <p className="portal-card-desc">
+                  Monitor students live, including anyone flagged for cheating.
+                </p>
+                <span className="btn btn-secondary btn-sm" style={{ marginTop: 'auto', width: 'fit-content' }}>
+                  <span>Monitor Live</span>
+                  <ArrowRight size={14} />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="portal-card"
+                style={{ textAlign: 'left', cursor: 'pointer' }}
+                onClick={() => setMentorView('history')}
+              >
+                <div className="portal-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <History size={18} style={{ color: 'var(--primary-600)' }} />
+                  <span>Quiz History</span>
+                  <span className="badge badge-neutral">{attempts.length}</span>
+                </div>
+                <p className="portal-card-desc">
+                  Review all completed quizzes and every student&apos;s results.
+                </p>
+                <span className="btn btn-secondary btn-sm" style={{ marginTop: 'auto', width: 'fit-content' }}>
+                  <span>View History</span>
+                  <ArrowRight size={14} />
+                </span>
+              </button>
+            </div>
+
+            {/* Quick Demo Repositories */}
+            <div
+              className="card-subtle"
+              style={{
+                marginTop: '16px',
+                display: 'grid',
+                gap: '8px',
+              }}
+            >
+              <label
+                htmlFor="mentor-demo-repo-select"
+                className="field-label"
+                style={{ justifyContent: 'flex-start', gap: '6px' }}
+              >
+                <FolderGit2 size={15} style={{ color: 'var(--primary-600)' }} />
+                <span>Quick Demo Repositories</span>
+              </label>
+              <div className="input-row">
+                <select
+                  id="mentor-demo-repo-select"
+                  className="select-input mono"
+                  value={selectedDemoRepo}
+                  onChange={(e) => setSelectedDemoRepo(e.target.value)}
+                >
+                  {MENTOR_DEMO_REPOS.map((repo) => (
+                    <option key={repo.url} value={repo.url}>
+                      {repo.label} — {repo.url}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onGoToGenerator?.(selectedDemoRepo)}
+                >
+                  <span>Start Demo Quiz</span>
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Secondary link to My Quiz Links */}
+          <div className="card-subtle row-between">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Link2 size={16} style={{ color: 'var(--primary-600)' }} />
+              <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>
+                My Quiz Links ({sharedQuizzes.length})
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setMentorView('links')}
+            >
+              <span>Manage My Quiz Links</span>
+              <ArrowRight size={14} />
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="row-between">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setMentorView('home')}
+            >
+              <ArrowLeft size={14} />
+              <span>Back to Mentor Home</span>
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadMentorData} disabled={isLoading}>
+              <RefreshCw size={14} className={isLoading ? 'spin' : ''} />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          {mentorView === 'running' && (
+            <LiveQuizzesTab
+              sharedQuizzes={sharedQuizzes}
+              attempts={attempts}
+              onReload={loadMentorData}
+              onError={setError}
+              onToast={showToast}
+              canWarnResume
+              focusedAttemptId={focusedAttemptId}
+              dismissedIds={dismissedIds}
+              onDismissNotification={onDismissNotification}
+            />
           )}
-        </button>
-      </div>
 
-      {activeTab === 'quizzes' && (
-        <SharedQuizzesTab
-          sharedQuizzes={sharedQuizzes}
-          onGoToGenerator={() => onGoToGenerator?.('')}
-          onReload={loadMentorData}
-          onError={setError}
-          onToast={showToast}
-          title="My Published Quiz URLs"
-        />
-      )}
+          {mentorView === 'history' && (
+            <QuizHistoryTab
+              sharedQuizzes={sharedQuizzes}
+              attempts={attempts}
+              onReload={loadMentorData}
+              onError={setError}
+              onToast={showToast}
+              canWarnResume
+              initialAttemptId={focusedAttemptId}
+              dismissedIds={dismissedIds}
+              onDismissNotification={onDismissNotification}
+            />
+          )}
 
-      {activeTab === 'live' && (
-        <LiveQuizzesTab
-          sharedQuizzes={sharedQuizzes}
-          attempts={attempts}
-          onReload={loadMentorData}
-          onError={setError}
-          onToast={showToast}
-          canWarnResume
-          dismissedIds={dismissedIds}
-          onDismissNotification={onDismissNotification}
-        />
-      )}
-
-      {activeTab === 'history' && (
-        <QuizHistoryTab
-          sharedQuizzes={sharedQuizzes}
-          attempts={attempts}
-          onReload={loadMentorData}
-          onError={setError}
-          onToast={showToast}
-          canWarnResume
-          initialAttemptId={focusedAttemptId}
-          dismissedIds={dismissedIds}
-          onDismissNotification={onDismissNotification}
-        />
-      )}
-
-      {activeTab === 'attempts' && (
-        <AttemptsMonitorTab
-          attempts={attempts}
-          sharedQuizzes={sharedQuizzes}
-          onReload={loadMentorData}
-          onError={setError}
-          onToast={showToast}
-          canWarnResume
-          title="Student Attempts on My Quizzes"
-        />
+          {mentorView === 'links' && (
+            <SharedQuizzesTab
+              sharedQuizzes={sharedQuizzes}
+              onGoToGenerator={() => onGoToGenerator?.('')}
+              onReload={loadMentorData}
+              onError={setError}
+              onToast={showToast}
+              title="My Quiz Links"
+            />
+          )}
+        </>
       )}
     </section>
   );

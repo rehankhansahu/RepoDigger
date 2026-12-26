@@ -1037,6 +1037,30 @@ export function buildLiveQuizReportText(quiz, quizAttempts = [], notStartedEmail
   return lines.join('\n');
 }
 
+export function formatQuizDisplayTitle(item) {
+  const rawTitle = (item?.quiz_title || item?.title || '').trim();
+  const repo = (item?.repo_full_name || '').trim();
+  const looksLikeId =
+    /^(qz_)?[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawTitle) || /^qz_[a-z0-9]+$/i.test(rawTitle);
+  if (rawTitle && !looksLikeId) return rawTitle;
+  return repo ? `${repo} - Quiz` : 'Repository - Quiz';
+}
+
+export function formatAttemptStatusLabel(attempt) {
+  if (!attempt) return 'Not Started';
+  if (attempt.status === 'terminated_cheating') return 'Terminated (Cheating)';
+  if (attempt.status === 'completed') return attempt.timed_out ? 'Timed Out' : 'Completed';
+  return 'In Progress';
+}
+
+export function formatResolutionLabel(attempt) {
+  if (!attempt) return '—';
+  if (attempt.retake_allowed) return 'Retake Allowed';
+  if (attempt.resolution === 'submitted_by_admin') return 'Submitted by Instructor';
+  if (attempt.resolution === 'warned_continued') return 'Warned & Continued';
+  return attempt.resolution || '—';
+}
+
 export function LiveQuizzesTab({
   sharedQuizzes = [],
   attempts = [],
@@ -1044,6 +1068,7 @@ export function LiveQuizzesTab({
   onError,
   onToast,
   canWarnResume = true,
+  focusedAttemptId = '',
   dismissedIds = [],
   onDismissNotification,
 }) {
@@ -1057,15 +1082,35 @@ export function LiveQuizzesTab({
     return sharedQuizzes.filter((q) => {
       if (!q?.is_active) return false;
       const sched = getQuizScheduleStatus(q, nowMs);
-      return sched.state !== 'ended';
+      if (sched.state !== 'ended') return true;
+      return attempts.some((a) => a.quiz_id === q.id && a.status === 'in_progress');
     });
-  }, [sharedQuizzes, nowMs]);
+  }, [sharedQuizzes, attempts, nowMs]);
+
+  const liveQuizIds = useMemo(() => new Set(liveQuizzes.map((q) => q.id)), [liveQuizzes]);
+  const flaggedAttempts = useMemo(
+    () =>
+      attempts.filter(
+        (a) =>
+          a.status === 'terminated_cheating' &&
+          !dismissedIds.includes(a.id) &&
+          (liveQuizIds.size === 0 || liveQuizIds.has(a.quiz_id))
+      ),
+    [attempts, dismissedIds, liveQuizIds]
+  );
 
   useEffect(() => {
-    if (liveQuizzes.length === 0) return undefined;
+    if (focusedAttemptId) {
+      const target = attempts.find((a) => a.id === focusedAttemptId);
+      if (target?.quiz_id) setExpandedQuizId(target.quiz_id);
+    }
+  }, [focusedAttemptId, attempts]);
+
+  useEffect(() => {
+    if (liveQuizzes.length === 0 && flaggedAttempts.length === 0) return undefined;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [liveQuizzes.length]);
+  }, [liveQuizzes.length, flaggedAttempts.length]);
 
   const handleAction = async (fn, attemptId, successMsg) => {
     setBusyId(attemptId);
@@ -1082,64 +1127,211 @@ export function LiveQuizzesTab({
   };
 
   return (
-    <div className="card section-stack">
-      <div className="row-between">
-        <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
-          Live Quizzes ({liveQuizzes.length})
-        </h3>
-      </div>
-
-      {liveQuizzes.length === 0 ? (
-        <p className="field-hint">No active live quizzes right now.</p>
-      ) : (
-        <div className="admin-list">
-          {liveQuizzes.map((qz) => {
-            const qAttempts = attempts.filter((a) => a.quiz_id === qz.id);
-            const attemptedEmails = new Set(
-              qAttempts.map((a) => (a.user_email || '').toLowerCase()).filter(Boolean)
-            );
-            const notStartedEmails =
-              qz.access_mode === 'specific' && Array.isArray(qz.assigned_emails)
-                ? qz.assigned_emails.filter((e) => !attemptedEmails.has((e || '').toLowerCase()))
-                : [];
-            const inProgressCount = qAttempts.filter((a) => a.status === 'in_progress').length;
-            const completedCount = qAttempts.filter((a) => a.status === 'completed').length;
-            const terminatedCount = qAttempts.filter((a) => a.status === 'terminated_cheating').length;
-            const isExpanded = expandedQuizId === qz.id;
-            const totalQs = Array.isArray(qz.questions) ? qz.questions.length : 0;
-            const sched = getQuizScheduleStatus(qz, nowMs);
-
-            return (
-              <article key={qz.id} className="review-item section-stack" style={{ gap: '10px' }}>
-                <div className="row-between">
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                      <span>{qz.title}</span>
-                      <span className="badge badge-neutral">
-                        {qz.access_mode === 'specific'
-                          ? `${qz.assigned_emails?.length || 0} students`
-                          : 'Everyone'}
-                      </span>
-                      <span className="badge badge-blue">
-                        {sched.state === 'not_started'
-                          ? 'Not started'
-                          : qz.schedule_mode === 'window' && qz.starts_at && qz.ends_at
-                            ? `${formatLocalDateTime(qz.starts_at)} – ${formatLocalDateTime(qz.ends_at)}`
-                            : 'No schedule (Open)'}
-                      </span>
+    <div className="section-stack">
+      {flaggedAttempts.length > 0 && (
+        <section
+          className="card section-stack"
+          style={{ borderColor: 'var(--danger-border)', background: 'var(--danger-bg)' }}
+          role="region"
+          aria-label="Flagged for Cheating"
+        >
+          <div className="row-between">
+            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--danger-text)', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              <ShieldAlert size={18} />
+              <span>Flagged for Cheating ({flaggedAttempts.length})</span>
+            </h3>
+          </div>
+          <div className="admin-list">
+            {flaggedAttempts.map((a) => {
+              const qz = sharedQuizzes.find((q) => q.id === a.quiz_id) || null;
+              const remMs = getRemainingAttemptMs(a, nowMs, qz);
+              const canWarn = canWarnResume && (remMs === null || remMs > 0);
+              return (
+                <div
+                  key={`flag-${a.id}`}
+                  className="review-item section-stack"
+                  style={{
+                    gap: '8px',
+                    borderColor: focusedAttemptId === a.id ? 'var(--primary-500)' : 'var(--danger-border)',
+                  }}
+                >
+                  <div className="row-between">
+                    <div>
+                      <div style={{ fontWeight: 700 }}>
+                        {a.user_name || a.user_email}{' '}
+                        <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                          ({a.user_email})
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        Quiz: <strong>{formatQuizDisplayTitle(qz || a)}</strong> · Flagged{' '}
+                        {formatDateTime(a.violated_at || a.started_at)}
+                      </div>
+                      <div style={{ fontSize: '0.84rem', color: 'var(--danger-text)', fontWeight: 600, marginTop: '2px' }}>
+                        Violation: {a.violation_reason || 'Suspicious activity detected'}
+                      </div>
                     </div>
-                    <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '3px' }}>
-                      {qz.repo_full_name}
-                    </div>
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
-                      <span className="badge badge-neutral">Not started: {notStartedEmails.length}</span>
-                      <span className="badge badge-blue">In progress: {inProgressCount}</span>
-                      <span className="badge badge-easy">Completed: {completedCount}</span>
-                      <span className={`badge ${terminatedCount > 0 ? 'badge-hard' : 'badge-neutral'}`}>
-                        Terminated: {terminatedCount}
+                    <span className={`badge mono ${remMs !== null && remMs > 0 ? 'badge-medium' : 'badge-neutral'}`}>
+                      <Clock size={12} />
+                      <span>
+                        {remMs === null
+                          ? 'No time limit'
+                          : remMs > 0
+                            ? `Time left in background: ${formatRemainingClock(remMs)}`
+                            : 'Background time expired'}
                       </span>
-                    </div>
+                    </span>
                   </div>
+                  {canWarnResume && (
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        className="text-input"
+                        style={{ maxWidth: '220px' }}
+                        placeholder="Optional note for student..."
+                        value={notesById[a.id] || ''}
+                        onChange={(e) => setNotesById((p) => ({ ...p, [a.id]: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={!canWarn || busyId === a.id}
+                        onClick={() =>
+                          handleAction(
+                            () => warnAndContinueAttempt(a.id, { note: (notesById[a.id] || '').trim() }),
+                            a.id,
+                            `Warning sent to ${a.user_email}.`
+                          )
+                        }
+                      >
+                        Warn &amp; Continue
+                      </button>
+                      {confirmSubmitId === a.id ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          disabled={busyId === a.id}
+                          onClick={() =>
+                            handleAction(
+                              () => adminSubmitAttempt(a.id, (notesById[a.id] || '').trim()),
+                              a.id,
+                              `Submitted quiz for ${a.user_email}.`
+                            )
+                          }
+                        >
+                          Confirm Submit
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          onClick={() => setConfirmSubmitId(a.id)}
+                        >
+                          Submit for Student
+                        </button>
+                      )}
+                      {!a.retake_allowed && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busyId === a.id}
+                          onClick={() =>
+                            handleAction(
+                              () => adminAllowRetake(a.id, (notesById[a.id] || '').trim()),
+                              a.id,
+                              `Retake allowed for ${a.user_email}.`
+                            )
+                          }
+                        >
+                          Allow Retake
+                        </button>
+                      )}
+                      {onDismissNotification && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onDismissNotification(a.id)}
+                        >
+                          Dismiss Alert
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <div className="card section-stack">
+        <div className="row-between">
+          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
+            Running Quizzes ({liveQuizzes.length})
+          </h3>
+        </div>
+
+        {liveQuizzes.length === 0 ? (
+          <p className="field-hint">No active running quizzes right now.</p>
+        ) : (
+          <div className="admin-list">
+            {liveQuizzes.map((qz) => {
+              const qAttempts = attempts.filter((a) => a.quiz_id === qz.id);
+              const attemptedEmails = new Set(
+                qAttempts.map((a) => (a.user_email || '').toLowerCase()).filter(Boolean)
+              );
+              const notStartedEmails =
+                qz.access_mode === 'specific' && Array.isArray(qz.assigned_emails)
+                  ? qz.assigned_emails.filter((e) => !attemptedEmails.has((e || '').toLowerCase()))
+                  : [];
+              const inProgressCount = qAttempts.filter((a) => a.status === 'in_progress').length;
+              const completedCount = qAttempts.filter((a) => a.status === 'completed').length;
+              const terminatedCount = qAttempts.filter((a) => a.status === 'terminated_cheating').length;
+              const isExpanded = expandedQuizId === qz.id;
+              const totalQs = Array.isArray(qz.questions) ? qz.questions.length : 0;
+              const sched = getQuizScheduleStatus(qz, nowMs);
+
+              return (
+                <article
+                  key={qz.id}
+                  className="review-item section-stack"
+                  style={{
+                    gap: '10px',
+                    borderColor: terminatedCount > 0 ? 'var(--danger-border)' : undefined,
+                  }}
+                >
+                  <div className="row-between">
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                        <span>{formatQuizDisplayTitle(qz)}</span>
+                        <span className="badge badge-neutral">
+                          {qz.access_mode === 'specific'
+                            ? `${qz.assigned_emails?.length || 0} students`
+                            : 'Everyone'}
+                        </span>
+                        <span className="badge badge-blue">
+                          {sched.state === 'not_started'
+                            ? 'Not Started'
+                            : qz.schedule_mode === 'window' && qz.starts_at && qz.ends_at
+                              ? `${formatLocalDateTime(qz.starts_at)} – ${formatLocalDateTime(qz.ends_at)}`
+                              : 'No schedule'}
+                        </span>
+                        <span className="badge badge-neutral">
+                          {qz.time_limit_minutes ? `${qz.time_limit_minutes} min` : 'Full Time'}
+                        </span>
+                      </div>
+                      <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        {qz.repo_full_name}
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                        <span className="badge badge-neutral">Not Started: {notStartedEmails.length}</span>
+                        <span className="badge badge-blue">In Progress: {inProgressCount}</span>
+                        <span className="badge badge-easy">Completed: {completedCount}</span>
+                        <span className={`badge ${terminatedCount > 0 ? 'badge-hard' : 'badge-neutral'}`}>
+                          Flagged (Cheating): {terminatedCount}
+                        </span>
+                      </div>
+                    </div>
 
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
@@ -1276,7 +1468,7 @@ export function LiveQuizzesTab({
                                         className="btn btn-danger-outline btn-sm"
                                         onClick={() => setConfirmSubmitId(a.id)}
                                       >
-                                        Submit for student
+                                        Submit for Student
                                       </button>
                                     )
                                   )}
@@ -1329,7 +1521,7 @@ export function LiveQuizzesTab({
                             <td style={{ padding: '6px' }}>—</td>
                             <td className="mono" style={{ padding: '6px' }}>{email}</td>
                             <td style={{ padding: '6px' }}>
-                              <span className="badge badge-neutral">Not started</span>
+                              <span className="badge badge-neutral">Not Started</span>
                             </td>
                             <td className="mono" style={{ padding: '6px' }}>0 / {totalQs}</td>
                             <td style={{ padding: '6px' }}>—</td>
@@ -1354,6 +1546,7 @@ export function LiveQuizzesTab({
           })}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -1504,11 +1697,11 @@ export function QuizHistoryTab({
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportAllTxt}>
             <Download size={14} />
-            <span>Export all (.txt)</span>
+            <span>Export Filtered List (.txt)</span>
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
             <Download size={14} />
-            <span>Export CSV</span>
+            <span>Export Filtered List (CSV)</span>
           </button>
         </div>
       </div>
@@ -1596,13 +1789,14 @@ export function QuizHistoryTab({
                   <th style={{ padding: '6px' }}>Student</th>
                   <th style={{ padding: '6px' }}>Email</th>
                   <th style={{ padding: '6px' }}>Quiz</th>
-                  <th style={{ padding: '6px' }}>Repo</th>
+                  <th style={{ padding: '6px' }}>Repository</th>
                   <th style={{ padding: '6px' }}>Status</th>
                   <th style={{ padding: '6px' }}>Score</th>
                   <th style={{ padding: '6px' }}>Started</th>
                   <th style={{ padding: '6px' }}>Finished</th>
                   <th style={{ padding: '6px' }}>Violation</th>
-                  <th style={{ padding: '6px' }}>Warn / Retake</th>
+                  <th style={{ padding: '6px' }}>Warnings</th>
+                  <th style={{ padding: '6px' }}>Retakes</th>
                   <th style={{ padding: '6px' }}>Resolution</th>
                 </tr>
               </thead>
@@ -1625,19 +1819,20 @@ export function QuizHistoryTab({
                     >
                       <td style={{ padding: '6px', fontWeight: 600 }}>{a.user_name || '—'}</td>
                       <td className="mono" style={{ padding: '6px' }}>{a.user_email}</td>
-                      <td style={{ padding: '6px' }}>{a.quiz_title || 'Quiz'}</td>
+                      <td style={{ padding: '6px' }}>{formatQuizDisplayTitle(a)}</td>
                       <td className="mono" style={{ padding: '6px' }}>{a.repo_full_name || '—'}</td>
                       <td style={{ padding: '6px' }}>
                         <span className={`badge ${isCheating ? 'badge-hard' : isCompleted ? 'badge-easy' : 'badge-medium'}`}>
-                          {isCheating ? 'Terminated' : isCompleted ? (a.timed_out ? 'Timed Out' : 'Completed') : 'In Progress'}
+                          {formatAttemptStatusLabel(a)}
                         </span>
                       </td>
                       <td className="mono" style={{ padding: '6px' }}>{a.score ?? 0} / {a.total_questions ?? 0}</td>
                       <td style={{ padding: '6px' }}>{formatDateTime(a.started_at)}</td>
                       <td style={{ padding: '6px' }}>{formatDateTime(a.completed_at)}</td>
                       <td style={{ padding: '6px' }}>{a.violation_reason || '—'}</td>
-                      <td className="mono" style={{ padding: '6px' }}>{a.warning_count ?? 0} / {a.retake_count ?? 0}</td>
-                      <td style={{ padding: '6px' }}>{a.resolution || '—'}</td>
+                      <td className="mono" style={{ padding: '6px' }}>{a.warning_count ?? 0}</td>
+                      <td className="mono" style={{ padding: '6px' }}>{a.retake_count ?? 0}</td>
+                      <td style={{ padding: '6px' }}>{formatResolutionLabel(a)}</td>
                     </tr>
                   );
                 })}
@@ -1688,7 +1883,7 @@ export function QuizHistoryTab({
                 }}
               >
                 <Download size={14} />
-                <span>Download .txt</span>
+                <span>Download Report (.txt)</span>
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedAttemptId('')}>
                 <X size={15} />
@@ -1751,7 +1946,7 @@ export function QuizHistoryTab({
                           onClick={() => setConfirmSubmit(true)}
                         >
                           <Send size={14} />
-                          <span>Submit for student</span>
+                          <span>Submit for Student</span>
                         </button>
                       )}
                     </>

@@ -226,40 +226,38 @@ export function Header({
             />
           )}
 
-          {user && (isAdmin || isTeacher) && onSwitchPortal && !lockNavigation && (
+          {user && isAdmin && onSwitchPortal && !lockNavigation && (
             <>
               {!readOnlyMode && (
                 <>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      className={`icon-btn ${activePortal === 'user' ? 'active-status' : ''}`}
-                      onClick={() => onSwitchPortal('user')}
-                    >
-                      <User size={15} />
-                      <span>User Portal</span>
-                    </button>
-                  )}
                   <button
                     type="button"
-                    className={`icon-btn ${activePortal === 'mentor' ? 'active-status' : ''}`}
-                    onClick={() => onSwitchPortal('mentor')}
+                    className={`icon-btn ${activePortal === 'user' ? 'active-status' : ''}`}
+                    onClick={() => onSwitchPortal('user')}
                   >
-                    <GraduationCap size={15} />
-                    <span>Mentor Desk</span>
+                    <User size={15} />
+                    <span>User Portal</span>
                   </button>
+                  {activePortal !== 'mentor' && (
+                    <button
+                      type="button"
+                      className={`icon-btn ${activePortal === 'mentor' ? 'active-status' : ''}`}
+                      onClick={() => onSwitchPortal('mentor')}
+                    >
+                      <GraduationCap size={15} />
+                      <span>Mentor Desk</span>
+                    </button>
+                  )}
                 </>
               )}
-              {isAdmin && (
-                <button
-                  type="button"
-                  className={`icon-btn ${activePortal === 'admin' ? 'active-status' : ''}`}
-                  onClick={() => onSwitchPortal('admin')}
-                >
-                  <ShieldCheck size={15} />
-                  <span>Super Admin</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className={`icon-btn ${activePortal === 'admin' ? 'active-status' : ''}`}
+                onClick={() => onSwitchPortal('admin')}
+              >
+                <ShieldCheck size={15} />
+                <span>Super Admin</span>
+              </button>
             </>
           )}
 

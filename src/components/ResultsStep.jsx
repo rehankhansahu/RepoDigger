@@ -103,6 +103,9 @@ export function ResultsStep({
   violationReason = '',
   retakeCount = 0,
   isAdmin = false,
+  isMentorMode = false,
+  onBackToMentorHome,
+  onQuizShared,
   user = null,
   onGenerateDifferentQuestions,
 }) {
@@ -214,23 +217,29 @@ export function ResultsStep({
 
         {/* Action Buttons */}
         <div className="chip-list" style={{ gap: '10px' }}>
-          {((!isSharedQuiz && !isProctored) || (isSharedQuiz && retakeAllowed)) && (
+          {!isMentorMode && ((!isSharedQuiz && !isProctored) || (isSharedQuiz && retakeAllowed)) && (
             <button type="button" className="btn btn-secondary" onClick={onRetakeQuiz}>
               <RotateCcw size={16} />
               <span>{t(language, 'results.retakeBtn')}</span>
             </button>
           )}
-          <button type="button" className="btn btn-primary" onClick={onGenerateNewQuiz}>
-            <Sparkles size={16} />
-            <span>{isProctored || isSharedQuiz ? 'Back to User Portal' : t(language, 'results.newQuizBtn')}</span>
-          </button>
+          {isMentorMode && onBackToMentorHome ? (
+            <button type="button" className="btn btn-primary" onClick={onBackToMentorHome}>
+              <span>{t(language, 'mentorDesk.backToDesk')}</span>
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={onGenerateNewQuiz}>
+              <Sparkles size={16} />
+              <span>{isProctored || isSharedQuiz ? 'Back to User Portal' : t(language, 'results.newQuizBtn')}</span>
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={handleDownloadResult}>
             <Download size={16} />
             <span>{t(language, 'results.downloadBtn')}</span>
           </button>
         </div>
 
-        {isAdmin && !isProctored && (
+        {(isAdmin || isMentorMode) && !isProctored && (
           <ShareQuizPanel
             repoFullName={repoFullName}
             repoUrl={repoUrl}
@@ -238,6 +247,8 @@ export function ResultsStep({
             questions={questions}
             user={user}
             onGenerateDifferentQuestions={onGenerateDifferentQuestions}
+            onQuizShared={onQuizShared}
+            onReturnToMentorDesk={isMentorMode ? onBackToMentorHome : undefined}
           />
         )}
 

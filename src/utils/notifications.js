@@ -48,6 +48,14 @@ export function formatTimeAgo(isoString, nowMs = Date.now()) {
   return `${diffDay}d ago`;
 }
 
+export function formatNotifQuizTitle(quiz, attempt) {
+  const rawTitle = (attempt?.quiz_title || quiz?.title || '').trim();
+  const repo = (attempt?.repo_full_name || quiz?.repo_full_name || '').trim();
+  const looksLikeId = /^(qz_)?[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawTitle) || /^qz_[a-z0-9]+$/i.test(rawTitle);
+  if (rawTitle && !looksLikeId) return rawTitle;
+  return repo ? `${repo} - Quiz` : 'Repository - Quiz';
+}
+
 export function deriveNotifications(attempts = [], sharedQuizzes = [], dismissedIds = []) {
   const quizMap = new Map();
   for (const q of Array.isArray(sharedQuizzes) ? sharedQuizzes : []) {
@@ -59,7 +67,7 @@ export function deriveNotifications(attempts = [], sharedQuizzes = [], dismissed
   for (const a of Array.isArray(attempts) ? attempts : []) {
     if (!a?.id) continue;
     const quiz = quizMap.get(a.quiz_id);
-    const quizTitle = a.quiz_title || quiz?.title || a.repo_full_name || 'Quiz';
+    const quizTitle = formatNotifQuizTitle(quiz, a);
     const studentName = a.user_name || a.user_email || 'Student';
     const studentEmail = a.user_email || '';
 
@@ -95,7 +103,7 @@ export function deriveNotifications(attempts = [], sharedQuizzes = [], dismissed
         quizTitle,
         eventText: isTimedOut
           ? `Time ran out (${a.score ?? 0}/${a.total_questions ?? 0})`
-          : `Student finished (${a.score ?? 0}/${a.total_questions ?? 0})`,
+          : `Quiz completed (${a.score ?? 0}/${a.total_questions ?? 0})`,
         timestamp: ts,
         needsAction: false,
         statusChip: 'Resolved',
