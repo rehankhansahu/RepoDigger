@@ -134,6 +134,8 @@ export function App() {
   const [focusedMentorView, setFocusedMentorView] = useState('');
   const [focusedAdminTab, setFocusedAdminTab] = useState('');
   const [mentorStatus, setMentorStatus] = useState(null);
+  const [mentorStatusLoading, setMentorStatusLoading] = useState(false);
+  const [mentorStatusError, setMentorStatusError] = useState('');
   const [notifQuizzes, setNotifQuizzes] = useState([]);
   const [notifAttempts, setNotifAttempts] = useState([]);
   const [notifMentorRequests, setNotifMentorRequests] = useState([]);
@@ -250,6 +252,10 @@ export function App() {
         const profile = await fetchAndSyncUserProfile(nextSession.user);
         if (cancelled) return;
         setUserProfile(profile);
+        const uid = nextSession.user.id;
+        if (typeof window !== 'undefined' && uid) {
+          window.localStorage.removeItem(`rd_mentor_unlocked_${uid}`);
+        }
         const intent =
           typeof window !== 'undefined'
             ? window.localStorage.getItem('rd_user_portal_intent') ||
@@ -260,32 +266,85 @@ export function App() {
           window.localStorage.removeItem('rd_user_portal_intent');
           window.sessionStorage.removeItem('rd_user_portal_intent');
         }
+        const mentorGateKey = uid ? `rd_mentor_gate_${uid}` : '';
+        const hasMentorGate =
+          typeof window !== 'undefined' &&
+          Boolean(mentorGateKey) &&
+          window.sessionStorage.getItem(mentorGateKey) === '1';
+
         if (intent === 'mentor' && !pendingQuizId) {
+          if (typeof window !== 'undefined' && mentorGateKey) {
+            window.sessionStorage.setItem(mentorGateKey, '1');
+          }
           setMentorGeneratorMode(false);
           setFocusedMentorView('');
           setFocusedAttemptId('');
           setActivePortal('mentor');
+          setMentorStatusLoading(true);
+          setMentorStatusError('');
           try {
             const st = await getMyMentorStatus();
             if (!cancelled) {
-              setMentorStatus(st);
-              if (st?.role === 'teacher' && !profile?.isTeacher) {
-                setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+              if (!st || typeof st !== 'object') {
+                setMentorStatus(null);
+                setMentorStatusError('Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.');
+              } else {
+                setMentorStatus(st);
+                if ((st.role === 'teacher' || st.latest_request?.status === 'approved') && !profile?.isTeacher) {
+                  setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+                }
               }
             }
-          } catch {
-            // Ignore status fetch errors; MentorRequestScreen handles retry
+          } catch (err) {
+            if (!cancelled) {
+              setMentorStatus(null);
+              setMentorStatusError(
+                err?.message ||
+                  'Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.'
+              );
+            }
+          } finally {
+            if (!cancelled) setMentorStatusLoading(false);
           }
         } else if ((intent === 'assigned' || intent === 'self') && !pendingQuizId) {
+          if (typeof window !== 'undefined' && mentorGateKey) {
+            window.sessionStorage.removeItem(mentorGateKey);
+          }
           setActivePortal('user');
         } else if (profile?.isAdmin && !pendingQuizId) {
           setMentorGeneratorMode(false);
           setActivePortal('admin');
-        } else if (profile?.isTeacher && !pendingQuizId) {
+        } else if ((profile?.isTeacher || hasMentorGate) && !pendingQuizId) {
           setMentorGeneratorMode(false);
           setFocusedMentorView('');
           setFocusedAttemptId('');
           setActivePortal('mentor');
+          setMentorStatusLoading(true);
+          setMentorStatusError('');
+          try {
+            const st = await getMyMentorStatus();
+            if (!cancelled) {
+              if (!st || typeof st !== 'object') {
+                setMentorStatus(null);
+                setMentorStatusError('Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.');
+              } else {
+                setMentorStatus(st);
+                if ((st.role === 'teacher' || st.latest_request?.status === 'approved') && !profile?.isTeacher) {
+                  setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+                }
+              }
+            }
+          } catch (err) {
+            if (!cancelled) {
+              setMentorStatus(null);
+              setMentorStatusError(
+                err?.message ||
+                  'Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.'
+              );
+            }
+          } finally {
+            if (!cancelled) setMentorStatusLoading(false);
+          }
         } else {
           setActivePortal('user');
         }
@@ -816,9 +875,17 @@ export function App() {
   };
 
   const handleSignOut = async () => {
-    await signOutUser(session?.user?.id || null);
+    const uid = session?.user?.id || null;
+    if (typeof window !== 'undefined' && uid) {
+      window.sessionStorage.removeItem(`rd_mentor_gate_${uid}`);
+      window.localStorage.removeItem(`rd_mentor_unlocked_${uid}`);
+    }
+    await signOutUser(uid);
     setSession(null);
     setUserProfile(null);
+    setMentorStatus(null);
+    setMentorStatusError('');
+    setMentorStatusLoading(false);
     setGuestMode(false);
     setActivePortal('user');
   };
@@ -1238,16 +1305,55 @@ export function App() {
 
   const refreshMyMentorStatus = useCallback(async () => {
     if (!session?.user?.id || canMentor) return;
+    setMentorStatusError('');
     try {
       const st = await getMyMentorStatus();
+      if (!st || typeof st !== 'object') {
+        setMentorStatusError(
+          'Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.'
+        );
+        return;
+      }
       setMentorStatus(st);
-      if (st?.role === 'teacher' || st?.latest_request?.status === 'approved') {
+      if (st.role === 'teacher' || st.latest_request?.status === 'approved') {
         setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
       }
-    } catch {
-      // Ignore silent status poll error
+    } catch (err) {
+      setMentorStatusError(
+        err?.message ||
+          'Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.'
+      );
     }
   }, [session?.user?.id, canMentor]);
+
+  const enterMentorGate = useCallback(async () => {
+    if (!session?.user?.id) return;
+    setActivePortal('mentor');
+    setMentorStatusLoading(true);
+    setMentorStatusError('');
+    try {
+      const st = await getMyMentorStatus();
+      if (!st || typeof st !== 'object') {
+        setMentorStatus(null);
+        setMentorStatusError(
+          'Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.'
+        );
+        return;
+      }
+      setMentorStatus(st);
+      if (st.role === 'teacher' || st.latest_request?.status === 'approved') {
+        setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+      }
+    } catch (err) {
+      setMentorStatus(null);
+      setMentorStatusError(
+        err?.message ||
+          'Could not verify mentor access. Please try again. / Mentor access verify nahi ho saka. Dubara try karein.'
+      );
+    } finally {
+      setMentorStatusLoading(false);
+    }
+  }, [session?.user?.id]);
 
   useEffect(() => {
     if (!isAuthenticated || effectivePortal !== 'mentor' || canMentor || !session?.user?.id) {
@@ -1566,20 +1672,54 @@ export function App() {
               }}
             />
           ) : effectivePortal === 'mentor' && !canMentor ? (
-            <MentorRequestScreen
-              language={language}
-              user={session?.user}
-              mentorStatus={mentorStatus}
-              onSubmitRequest={async (cleaned) => {
-                const created = await requestMentorAccess(cleaned);
-                setMentorStatus({ role: 'user', latest_request: created });
-              }}
-              onRefreshStatus={refreshMyMentorStatus}
-              onOpenMentorHome={() => {
-                setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
-              }}
-              onSignOut={handleSignOut}
-            />
+            mentorStatusLoading ? (
+              <section className="card" style={{ maxWidth: '520px', margin: '24px auto', textAlign: 'center' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)' }}>
+                  <Loader2 size={20} className="spin" />
+                  <span>Verifying mentor access...</span>
+                </div>
+              </section>
+            ) : mentorStatusError ? (
+              <section className="card section-stack" style={{ maxWidth: '560px', margin: '24px auto' }}>
+                <div className="alert alert-danger" role="alert">
+                  <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{mentorStatusError}</span>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      if (typeof window !== 'undefined' && session?.user?.id) {
+                        window.sessionStorage.removeItem(`rd_mentor_gate_${session.user.id}`);
+                      }
+                      setMentorStatusError('');
+                      setActivePortal('user');
+                    }}
+                  >
+                    Back
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={enterMentorGate}>
+                    Retry
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <MentorRequestScreen
+                language={language}
+                user={session?.user}
+                mentorStatus={mentorStatus}
+                onSubmitRequest={async (cleaned) => {
+                  const created = await requestMentorAccess(cleaned);
+                  setMentorStatus({ role: 'user', latest_request: created });
+                }}
+                onRefreshStatus={refreshMyMentorStatus}
+                onOpenMentorHome={() => {
+                  setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+                }}
+                onSignOut={handleSignOut}
+              />
+            )
           ) : effectivePortal === 'mentor' && canMentor ? (
             mentorGeneratorMode && !isAdmin ? (
               <section className="section-stack">

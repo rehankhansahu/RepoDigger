@@ -262,13 +262,25 @@ export function Header({
           )}
 
           {(user || isGuest) && !isAdmin && !isTeacher && !readOnlyMode && (
-            <span className="badge badge-blue" style={{ padding: '6px 10px' }}>
-              <User size={13} />
-              <span>{isGuest && !user ? 'Self Practice' : 'User Portal'}</span>
+            <span
+              className={`badge ${activePortal === 'mentor' ? 'badge-mentor' : 'badge-blue'}`}
+              style={{ padding: '6px 10px' }}
+            >
+              {activePortal === 'mentor' ? <GraduationCap size={13} /> : <User size={13} />}
+              <span>
+                {activePortal === 'mentor'
+                  ? 'Mentor Desk'
+                  : isGuest && !user
+                    ? 'Self Practice'
+                    : 'User Portal'}
+              </span>
             </span>
           )}
 
-          {(user || isGuest) && !lockNavigation && !readOnlyMode && (
+          {(user || isGuest) &&
+            !lockNavigation &&
+            !readOnlyMode &&
+            !(activePortal === 'mentor' && !isAdmin && !isTeacher) && (
             <button
               type="button"
               className="icon-btn"

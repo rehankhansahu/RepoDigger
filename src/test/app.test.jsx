@@ -75,6 +75,8 @@ const adminRevokeMentorMock = vi.fn(async (userId) => {
   return found || null;
 });
 
+const signInWithGoogleMock = vi.fn(async () => 'https://accounts.google.com/o/oauth2/auth');
+
 const createSharedQuizMock = vi.fn(async (payload) => ({
   quiz: { id: 'qz_demo123', ...payload },
   shareUrl: 'https://example.com/?quiz=qz_demo123',
@@ -179,7 +181,7 @@ vi.mock('../services/supabaseClient.js', () => ({
           },
         }
       : null,
-  signInWithGoogle: vi.fn(),
+  signInWithGoogle: (...args) => signInWithGoogleMock(...args),
   signOutUser: vi.fn(async () => {
     mockSupabaseState.session = null;
     mockSupabaseState.profile = null;
@@ -1863,6 +1865,89 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
 
     await waitFor(() => {
       expect(adminDecideMentorRequestMock).toHaveBeenCalledWith('mr_pend_1', true, '');
+    });
+  });
+
+  it('enforces fail-closed Mentor approval gate across signed-out, stale flag, error, user, and teacher states', async () => {
+    // (v) Not signed in: clicking Open Mentor Desk triggers Google Sign-In first
+    window.history.replaceState({}, '', '/');
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    mockSupabaseState.session = null;
+    mockSupabaseState.profile = null;
+
+    const { unmount: unmountSignedOut } = render(<App />);
+    const mentorBtn = await screen.findByRole('button', { name: /Open Mentor Desk/i });
+    fireEvent.click(mentorBtn);
+    await waitFor(() => {
+      expect(signInWithGoogleMock).toHaveBeenCalled();
+    });
+    expect(window.localStorage.getItem('rd_user_portal_intent')).toBe('mentor');
+    unmountSignedOut();
+
+    // (i) + (iii) Signed-in role 'user' with stale rd_mentor_unlocked_<uid> and mentor intent -> Mentor Access Required + Mentor Desk chip (NOT User Portal / Settings)
+    window.localStorage.setItem('rd_mentor_unlocked_gate_u1', '1');
+    window.localStorage.setItem('rd_user_portal_intent', 'mentor');
+    mockSupabaseState.session = {
+      user: { id: 'gate_u1', email: 'gateuser@gmail.com', user_metadata: { full_name: 'Gate User' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'gate_u1',
+      email: 'gateuser@gmail.com',
+      full_name: 'Gate User',
+      role: 'user',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: false,
+      blocked: false,
+    };
+    mockSupabaseState.myMentorStatus = { role: 'user', latest_request: null };
+
+    const { unmount: unmountUser } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Mentor Access Required/i })).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('Mentor Desk').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('User Portal')).not.toBeInTheDocument();
+    expect(screen.queryByText(/API Key Settings/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Mentor Home' })).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('rd_mentor_unlocked_gate_u1')).toBeNull();
+    unmountUser();
+
+    // (ii) getMyMentorStatus rejects -> error card with Retry & Back, NOT wizard and NOT Mentor Home
+    window.localStorage.setItem('rd_user_portal_intent', 'mentor');
+    getMyMentorStatusMock.mockRejectedValueOnce(new Error('Network error'));
+    const { unmount: unmountErr } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Back$/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/API Key Settings/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Mentor Home' })).not.toBeInTheDocument();
+    unmountErr();
+
+    // (iv) Teacher role -> Mentor Home
+    window.sessionStorage.clear();
+    mockSupabaseState.profile = {
+      id: 'gate_t1',
+      email: 'gateteacher@gmail.com',
+      full_name: 'Gate Teacher',
+      role: 'teacher',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: false,
+      isTeacher: true,
+      blocked: false,
+    };
+    mockSupabaseState.session = {
+      user: { id: 'gate_t1', email: 'gateteacher@gmail.com', user_metadata: { full_name: 'Gate Teacher' } },
+    };
+    mockSupabaseState.myMentorStatus = { role: 'teacher', latest_request: { status: 'approved' } };
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
     });
   });
 });
