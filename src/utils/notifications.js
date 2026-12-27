@@ -56,13 +56,42 @@ export function formatNotifQuizTitle(quiz, attempt) {
   return repo ? `${repo} - Quiz` : 'Repository - Quiz';
 }
 
-export function deriveNotifications(attempts = [], sharedQuizzes = [], dismissedIds = []) {
+export function deriveNotifications(
+  attempts = [],
+  sharedQuizzes = [],
+  dismissedIds = [],
+  mentorRequests = [],
+  isAdmin = false
+) {
   const quizMap = new Map();
   for (const q of Array.isArray(sharedQuizzes) ? sharedQuizzes : []) {
     if (q?.id) quizMap.set(q.id, q);
   }
   const dismissedSet = new Set(Array.isArray(dismissedIds) ? dismissedIds : []);
   const list = [];
+
+  if (isAdmin) {
+    for (const mr of Array.isArray(mentorRequests) ? mentorRequests : []) {
+      if (!mr?.id || mr.status !== 'pending') continue;
+      const needsAction = !dismissedSet.has(mr.id);
+      list.push({
+        id: `mr:${mr.id}`,
+        requestId: mr.id,
+        attemptId: null,
+        quizId: null,
+        type: 'mentor_request',
+        priority: 'high',
+        studentName: mr.full_name || mr.email || 'Requester',
+        studentEmail: mr.email || '',
+        quizTitle: mr.institution || 'Mentor Access Request',
+        eventText: `New mentor request: ${mr.full_name || mr.email}`,
+        timestamp: mr.created_at || new Date().toISOString(),
+        needsAction,
+        statusChip: needsAction ? 'Needs action' : 'Resolved',
+        mentorRequest: mr,
+      });
+    }
+  }
 
   for (const a of Array.isArray(attempts) ? attempts : []) {
     if (!a?.id) continue;

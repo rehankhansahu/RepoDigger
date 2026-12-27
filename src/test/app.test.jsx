@@ -13,6 +13,8 @@ import {
   QuizHistoryTab,
 } from '../components/QuizManagementPanels.jsx';
 import { buildAttemptReportText } from '../components/AdminPortal.jsx';
+import { MentorRequestScreen } from '../components/MentorRequestScreen.jsx';
+import { validateMentorRequestInput } from '../utils/mentorValidation.js';
 import {
   getFriendlyQuizError,
   getRemainingAttemptMs,
@@ -32,10 +34,46 @@ const mockSupabaseState = {
   sharedQuizzes: [],
   assignedQuizzes: [],
   attempts: [],
+  mentorRequests: [],
+  myMentorStatus: { role: 'user', latest_request: null },
   sharedQuizById: null,
   existingAttempt: null,
   readOnlyMode: false,
 };
+
+const requestMentorAccessMock = vi.fn(async ({ fullName, institution, reason }) => {
+  const row = {
+    id: 'mr_new_1',
+    user_id: mockSupabaseState.session?.user?.id || 'u1',
+    email: mockSupabaseState.session?.user?.email || 'user@test.com',
+    full_name: fullName,
+    institution,
+    reason,
+    status: 'pending',
+    created_at: new Date().toISOString(),
+  };
+  mockSupabaseState.myMentorStatus = { role: 'user', latest_request: row };
+  return row;
+});
+
+const getMyMentorStatusMock = vi.fn(async () => mockSupabaseState.myMentorStatus);
+
+const adminDecideMentorRequestMock = vi.fn(async (requestId, approve, note) => {
+  const found = mockSupabaseState.mentorRequests.find((r) => r.id === requestId);
+  if (found) {
+    found.status = approve ? 'approved' : 'rejected';
+    found.admin_note = note || '';
+    found.decided_by = 'sir@gmail.com';
+    found.decided_at = new Date().toISOString();
+  }
+  return found || null;
+});
+
+const adminRevokeMentorMock = vi.fn(async (userId) => {
+  const found = mockSupabaseState.allProfiles.find((p) => p.id === userId);
+  if (found) found.role = 'user';
+  return found || null;
+});
 
 const createSharedQuizMock = vi.fn(async (payload) => ({
   quiz: { id: 'qz_demo123', ...payload },
@@ -191,6 +229,12 @@ vi.mock('../services/supabaseClient.js', () => ({
   subscribeAttemptUpdates: vi.fn(() => () => {}),
   fetchAllQuizAttempts: vi.fn(async () => mockSupabaseState.attempts),
   subscribeAdminUpdates: vi.fn(() => () => {}),
+  requestMentorAccess: (...args) => requestMentorAccessMock(...args),
+  getMyMentorStatus: (...args) => getMyMentorStatusMock(...args),
+  fetchAllMentorRequests: vi.fn(async () => mockSupabaseState.mentorRequests),
+  adminDecideMentorRequest: (...args) => adminDecideMentorRequestMock(...args),
+  adminRevokeMentor: (...args) => adminRevokeMentorMock(...args),
+  subscribeMyMentorRequests: vi.fn(() => () => {}),
   fetchAppSettings: vi.fn(async () => ({ read_only_mode: mockSupabaseState.readOnlyMode })),
   setReadOnlyMode: vi.fn(async (enabled) => {
     mockSupabaseState.readOnlyMode = Boolean(enabled);
@@ -226,6 +270,8 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     mockSupabaseState.sharedQuizzes = [];
     mockSupabaseState.assignedQuizzes = [];
     mockSupabaseState.attempts = [];
+    mockSupabaseState.mentorRequests = [];
+    mockSupabaseState.myMentorStatus = { role: 'user', latest_request: null };
     mockSupabaseState.sharedQuizById = null;
     mockSupabaseState.existingAttempt = null;
     mockSupabaseState.readOnlyMode = false;
@@ -718,7 +764,7 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
     expect(screen.getByLabelText(/Demo Repositories/i)).toBeInTheDocument();
   });
 
-  it('grants Mentor Desk directly to any user who signs in via Mentor Desk intent without Admin approval', async () => {
+  it('requires Super Admin approval when non-mentor opens Mentor Desk, supports request/pending/approved/rejected states', async () => {
     window.localStorage.setItem('rd_user_portal_intent', 'mentor');
     mockSupabaseState.session = {
       user: { id: 'any_mentor_1', email: 'newmentor@gmail.com', user_metadata: { full_name: 'New Mentor' } },
@@ -732,19 +778,44 @@ describe('Auth, User Portal, Admin Portal, and Proctoring', () => {
       is_restricted: false,
       isAdmin: false,
       isTeacher: false,
-      canMentor: false,
       blocked: false,
     };
+    mockSupabaseState.myMentorStatus = { role: 'user', latest_request: null };
 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
-      expect(screen.getByTestId('mentor-home-grid').querySelectorAll('.portal-card')).toHaveLength(3);
+      expect(screen.getByRole('heading', { name: /Mentor Access Required/i })).toBeInTheDocument();
     });
-    expect(screen.queryByText(/Quick Demo Repositories/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/My Quiz Links/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Super Admin/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Mentor Home' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Notifications/i })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Prof. New Mentor' } });
+    fireEvent.change(screen.getByLabelText(/Institution/i), { target: { value: 'CS Dept' } });
+    fireEvent.change(screen.getByLabelText(/Reason for Request/i), {
+      target: { value: 'Teaching software engineering quizzes for students.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Request Mentor Access/i }));
+
+    await waitFor(() => {
+      expect(requestMentorAccessMock).toHaveBeenCalledWith({
+        fullName: 'Prof. New Mentor',
+        institution: 'CS Dept',
+        reason: 'Teaching software engineering quizzes for students.',
+      });
+      expect(screen.getByText(/Your request was sent to the Super Admin/i)).toBeInTheDocument();
+    });
+
+    // Simulate Super Admin approval -> Check status moves user to Mentor Home
+    mockSupabaseState.myMentorStatus = {
+      role: 'teacher',
+      latest_request: { id: 'mr_new_1', status: 'approved', created_at: new Date().toISOString() },
+    };
+    fireEvent.click(screen.getByRole('button', { name: /Check status/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Mentor Home' })).toBeInTheDocument();
+    });
   });
 
   it('enforces Read-Only Mode from Super Admin and locks all other portals', async () => {
@@ -1484,6 +1555,8 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
   it('NotificationBell shows unread count for terminated attempt and clears on Mark all as read', async () => {
     window.history.replaceState({}, '', '/');
     window.localStorage.clear();
+    mockSupabaseState.sharedQuizzes = [];
+    mockSupabaseState.attempts = [];
     mockSupabaseState.sharedQuizById = null;
     mockSupabaseState.existingAttempt = null;
     mockSupabaseState.session = {
@@ -1689,8 +1762,7 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     });
     unmount();
 
-    // Simulate page refresh for a user who unlocked Mentor Desk via intent (DB role='user', local rd_mentor_unlocked set)
-    window.localStorage.setItem('rd_mentor_unlocked_mentor_refresh_1', '1');
+    // Simulate page refresh for an approved mentor (DB role='teacher')
     mockSupabaseState.session = {
       user: { id: 'mentor_refresh_1', email: 'refreshmentor@gmail.com', user_metadata: { full_name: 'Refresh Mentor' } },
     };
@@ -1698,11 +1770,11 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
       id: 'mentor_refresh_1',
       email: 'refreshmentor@gmail.com',
       full_name: 'Refresh Mentor',
-      role: 'user',
+      role: 'teacher',
       is_active: true,
       is_restricted: false,
       isAdmin: false,
-      isTeacher: false,
+      isTeacher: true,
       blocked: false,
     };
 
@@ -1712,5 +1784,85 @@ describe('Access Control, Schedule Window, Live Alerts & Helpers', () => {
     });
     expect(screen.getByText('Generate Quiz')).toBeInTheDocument();
     expect(screen.queryByText(/Select GitHub Repository/i)).not.toBeInTheDocument();
+  });
+
+  it('validates mentor request inputs, shows rejected admin note with Request Again, and handles Admin Mentor Requests tab + Bell', async () => {
+    expect(validateMentorRequestInput({ fullName: 'A', reason: 'short' }).valid).toBe(false);
+    expect(
+      validateMentorRequestInput({
+        fullName: 'Prof. Sara',
+        institution: 'FAST',
+        reason: 'Need access to run weekly quizzes for students.',
+      }).valid
+    ).toBe(true);
+
+    // Rejected state shows admin note and Request Again
+    const { unmount } = render(
+      <MentorRequestScreen
+        user={{ email: 'sara@test.com' }}
+        mentorStatus={{
+          role: 'user',
+          latest_request: {
+            id: 'mr_rej_1',
+            status: 'rejected',
+            admin_note: 'Use official university email.',
+            reason: 'Original reason text here',
+          },
+        }}
+        onSubmitRequest={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/Use official university email\./i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Request Again/i }));
+    expect(screen.getByRole('button', { name: /Request Mentor Access/i })).toBeInTheDocument();
+    unmount();
+
+    // Admin sees New mentor request in bell and Approve/Reject in Mentor Requests tab
+    window.history.replaceState({}, '', '/');
+    window.localStorage.clear();
+    mockSupabaseState.sharedQuizzes = [];
+    mockSupabaseState.attempts = [];
+    mockSupabaseState.sharedQuizById = null;
+    mockSupabaseState.existingAttempt = null;
+    mockSupabaseState.session = {
+      user: { id: 'admin_m1', email: 'sir@gmail.com', user_metadata: { full_name: 'Sir Admin' } },
+    };
+    mockSupabaseState.profile = {
+      id: 'admin_m1',
+      email: 'sir@gmail.com',
+      full_name: 'Sir Admin',
+      role: 'admin',
+      is_active: true,
+      is_restricted: false,
+      isAdmin: true,
+      isTeacher: false,
+      blocked: false,
+    };
+    mockSupabaseState.mentorRequests = [
+      {
+        id: 'mr_pend_1',
+        user_id: 'u_req_1',
+        email: 'applicant@uni.edu',
+        full_name: 'Tariq Mahmood',
+        institution: 'NUST',
+        reason: 'Conducting CS-101 lab assessments.',
+        status: 'pending',
+        created_at: new Date().toISOString(),
+      },
+    ];
+
+    render(<App />);
+    const bellBtn = await screen.findByRole('button', { name: /Notifications \(1 unread\)/i });
+    fireEvent.click(bellBtn);
+    expect(await screen.findByText(/New mentor request: Tariq Mahmood/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Review Request/i }));
+
+    expect(await screen.findByText(/Pending Mentor Requests \(1\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Approve$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm$/i }));
+
+    await waitFor(() => {
+      expect(adminDecideMentorRequestMock).toHaveBeenCalledWith('mr_pend_1', true, '');
+    });
   });
 });

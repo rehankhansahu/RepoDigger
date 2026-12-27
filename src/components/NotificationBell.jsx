@@ -157,7 +157,7 @@ export function NotificationBell({
                         {formatTimeAgo(n.timestamp)}
                       </span>
                       <div style={{ display: 'flex', gap: '6px' }}>
-                        {n.type === 'cheating' && (
+                        {(n.type === 'cheating' || n.type === 'mentor_request') && (
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
@@ -166,14 +166,14 @@ export function NotificationBell({
                               onSelectNotification?.(n);
                             }}
                           >
-                            <span>Open Actions</span>
+                            <span>{n.type === 'mentor_request' ? 'Review Request' : 'Open Actions'}</span>
                           </button>
                         )}
                         {n.needsAction && onDismissNotification && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            onClick={() => onDismissNotification(n.attemptId)}
+                            onClick={() => onDismissNotification(n.attemptId || n.requestId)}
                             title="Mark resolved"
                           >
                             <Check size={12} />

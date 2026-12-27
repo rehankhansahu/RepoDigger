@@ -13,6 +13,7 @@ import { ResultsStep } from './components/ResultsStep.jsx';
 import { AuthStep } from './components/AuthStep.jsx';
 import { AdminPortal } from './components/AdminPortal.jsx';
 import { MentorDesk } from './components/MentorDesk.jsx';
+import { MentorRequestScreen } from './components/MentorRequestScreen.jsx';
 import { ShareQuizPanel } from './components/ShareQuizPanel.jsx';
 import { AssignedQuizzesBanner } from './components/AssignedQuizzesBanner.jsx';
 import { useQuizProctoring } from './hooks/useQuizProctoring.js';
@@ -48,6 +49,7 @@ import { generateRepoQuiz } from './services/quizPipeline.js';
 import {
   completeQuizAttempt,
   fetchAdminSharedQuizzes,
+  fetchAllMentorRequests,
   fetchAllQuizAttempts,
   fetchAndSyncUserProfile,
   fetchAppSettings,
@@ -58,9 +60,11 @@ import {
   formatServerAttemptError,
   getAttemptReview,
   getAttemptState,
+  getMyMentorStatus,
   getSupabase,
   isSupabaseConfigured,
   reportCheatingViolation,
+  requestMentorAccess,
   setReadOnlyMode,
   signOutUser,
   startQuizAttempt,
@@ -68,6 +72,7 @@ import {
   subscribeAdminUpdates,
   subscribeAppSettings,
   subscribeAttemptUpdates,
+  subscribeMyMentorRequests,
 } from './services/supabaseClient.js';
 import {
   deriveNotifications,
@@ -127,8 +132,11 @@ export function App() {
   const [mentorGeneratorMode, setMentorGeneratorMode] = useState(false);
   const [focusedAttemptId, setFocusedAttemptId] = useState('');
   const [focusedMentorView, setFocusedMentorView] = useState('');
+  const [focusedAdminTab, setFocusedAdminTab] = useState('');
+  const [mentorStatus, setMentorStatus] = useState(null);
   const [notifQuizzes, setNotifQuizzes] = useState([]);
   const [notifAttempts, setNotifAttempts] = useState([]);
+  const [notifMentorRequests, setNotifMentorRequests] = useState([]);
   const [notifPrefs, setNotifPrefs] = useState({ lastSeenAt: 0, muted: false, dismissedIds: [] });
   const [notifToast, setNotifToast] = useState('');
   const seenCheatingIdsRef = useRef(new Set());
@@ -252,26 +260,28 @@ export function App() {
           window.localStorage.removeItem('rd_user_portal_intent');
           window.sessionStorage.removeItem('rd_user_portal_intent');
         }
-        const mentorUnlocked =
-          typeof window !== 'undefined' &&
-          Boolean(nextSession?.user?.id) &&
-          window.localStorage.getItem(`rd_mentor_unlocked_${nextSession.user.id}`) === '1';
-        const resolvedIsTeacher = Boolean(profile?.isTeacher || mentorUnlocked);
-
         if (intent === 'mentor' && !pendingQuizId) {
-          if (typeof window !== 'undefined' && nextSession?.user?.id) {
-            window.localStorage.setItem(`rd_mentor_unlocked_${nextSession.user.id}`, '1');
-          }
           setMentorGeneratorMode(false);
           setFocusedMentorView('');
           setFocusedAttemptId('');
           setActivePortal('mentor');
+          try {
+            const st = await getMyMentorStatus();
+            if (!cancelled) {
+              setMentorStatus(st);
+              if (st?.role === 'teacher' && !profile?.isTeacher) {
+                setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+              }
+            }
+          } catch {
+            // Ignore status fetch errors; MentorRequestScreen handles retry
+          }
         } else if ((intent === 'assigned' || intent === 'self') && !pendingQuizId) {
           setActivePortal('user');
         } else if (profile?.isAdmin && !pendingQuizId) {
           setMentorGeneratorMode(false);
           setActivePortal('admin');
-        } else if (resolvedIsTeacher && !pendingQuizId) {
+        } else if (profile?.isTeacher && !pendingQuizId) {
           setMentorGeneratorMode(false);
           setFocusedMentorView('');
           setFocusedAttemptId('');
@@ -1177,11 +1187,7 @@ export function App() {
   const isGuestUser = guestMode && !session?.user;
   const canEnterApp = isAuthenticated || isGuestUser;
   const isAdmin = Boolean(userProfile?.isAdmin);
-  const mentorUnlockedLocally =
-    typeof window !== 'undefined' &&
-    Boolean(session?.user?.id) &&
-    window.localStorage.getItem(`rd_mentor_unlocked_${session.user.id}`) === '1';
-  const isTeacher = Boolean(userProfile?.isTeacher || mentorUnlockedLocally);
+  const isTeacher = Boolean(userProfile?.isTeacher);
   const canMentor = isAdmin || isTeacher;
   const showQuizSidebar =
     canEnterApp &&
@@ -1230,18 +1236,52 @@ export function App() {
     notifInitializedRef.current = false;
   }, [session?.user?.id]);
 
+  const refreshMyMentorStatus = useCallback(async () => {
+    if (!session?.user?.id || canMentor) return;
+    try {
+      const st = await getMyMentorStatus();
+      setMentorStatus(st);
+      if (st?.role === 'teacher' || st?.latest_request?.status === 'approved') {
+        setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+      }
+    } catch {
+      // Ignore silent status poll error
+    }
+  }, [session?.user?.id, canMentor]);
+
+  useEffect(() => {
+    if (!isAuthenticated || effectivePortal !== 'mentor' || canMentor || !session?.user?.id) {
+      return undefined;
+    }
+    refreshMyMentorStatus();
+    const unsub = subscribeMyMentorRequests(session.user.id, () => {
+      refreshMyMentorStatus();
+    });
+    const poll = setInterval(refreshMyMentorStatus, 15000);
+    return () => {
+      unsub();
+      clearInterval(poll);
+    };
+  }, [isAuthenticated, effectivePortal, canMentor, session?.user?.id, refreshMyMentorStatus]);
+
   const refreshNotifications = useCallback(async () => {
     if (!isAuthenticated || !canMentor || !session?.user?.id) return;
     try {
-      const quizzes = await fetchAdminSharedQuizzes(isAdmin ? {} : { createdBy: session.user.id });
+      const [quizzes, mReqs] = await Promise.all([
+        fetchAdminSharedQuizzes(isAdmin ? {} : { createdBy: session.user.id }),
+        isAdmin ? fetchAllMentorRequests().catch(() => []) : Promise.resolve([]),
+      ]);
       const quizIds = isAdmin ? null : quizzes.map((q) => q.id);
       const atts = await fetchAllQuizAttempts(isAdmin ? {} : { quizIds });
       setNotifQuizzes(quizzes);
       setNotifAttempts(atts);
+      if (isAdmin) setNotifMentorRequests(mReqs);
 
       const currentCheating = atts.filter((a) => a.status === 'terminated_cheating');
+      const currentPendingReqs = isAdmin ? mReqs.filter((r) => r.status === 'pending') : [];
       if (!notifInitializedRef.current) {
         currentCheating.forEach((a) => seenCheatingIdsRef.current.add(a.id));
+        currentPendingReqs.forEach((r) => seenCheatingIdsRef.current.add(`mr:${r.id}`));
         notifInitializedRef.current = true;
       } else {
         for (const a of currentCheating) {
@@ -1262,6 +1302,18 @@ export function App() {
             }
           }
         }
+        for (const r of currentPendingReqs) {
+          const mrKey = `mr:${r.id}`;
+          if (!seenCheatingIdsRef.current.has(mrKey)) {
+            seenCheatingIdsRef.current.add(mrKey);
+            const msg = `New mentor request: ${r.full_name} (${r.email})`;
+            setNotifToast(msg);
+            setTimeout(() => setNotifToast(''), 5000);
+            if (!notifPrefs.muted && hasInteractedRef.current) {
+              playAlertBeep();
+            }
+          }
+        }
       }
     } catch {
       // Ignore silent notification polling errors
@@ -1275,17 +1327,27 @@ export function App() {
       onAttemptChange: () => {
         refreshNotifications();
       },
+      onMentorRequestChange: () => {
+        if (isAdmin) refreshNotifications();
+      },
     });
     const poll = setInterval(refreshNotifications, 15000);
     return () => {
       unsub();
       clearInterval(poll);
     };
-  }, [isAuthenticated, canMentor, refreshNotifications]);
+  }, [isAuthenticated, canMentor, isAdmin, refreshNotifications]);
 
   const notifications = useMemo(
-    () => deriveNotifications(notifAttempts, notifQuizzes, notifPrefs.dismissedIds),
-    [notifAttempts, notifQuizzes, notifPrefs.dismissedIds]
+    () =>
+      deriveNotifications(
+        notifAttempts,
+        notifQuizzes,
+        notifPrefs.dismissedIds,
+        notifMentorRequests,
+        isAdmin
+      ),
+    [notifAttempts, notifQuizzes, notifPrefs.dismissedIds, notifMentorRequests, isAdmin]
   );
 
   const unreadCount = useMemo(
@@ -1321,7 +1383,15 @@ export function App() {
   };
 
   const handleSelectNotification = (notif) => {
-    if (!notif?.attemptId) return;
+    if (!notif) return;
+    if (notif.type === 'mentor_request' && isAdmin) {
+      setFocusedAdminTab('mentor_requests');
+      setMentorGeneratorMode(false);
+      setActivePortal('admin');
+      return;
+    }
+    if (!notif.attemptId) return;
+    setFocusedAdminTab('');
     setFocusedAttemptId(notif.attemptId);
     setFocusedMentorView(notif.type === 'cheating' ? 'running' : 'history');
     setMentorGeneratorMode(false);
@@ -1485,6 +1555,7 @@ export function App() {
                 setActivePortal('mentor');
               }}
               focusedAttemptId={focusedAttemptId}
+              focusedTab={focusedAdminTab}
               dismissedIds={notifPrefs.dismissedIds}
               onDismissNotification={handleDismissNotification}
               onGoToGenerator={() => {
@@ -1493,6 +1564,21 @@ export function App() {
                 setActivePortal('user');
                 setCurrentStep(geminiKey ? 'repo' : 'settings');
               }}
+            />
+          ) : effectivePortal === 'mentor' && !canMentor ? (
+            <MentorRequestScreen
+              language={language}
+              user={session?.user}
+              mentorStatus={mentorStatus}
+              onSubmitRequest={async (cleaned) => {
+                const created = await requestMentorAccess(cleaned);
+                setMentorStatus({ role: 'user', latest_request: created });
+              }}
+              onRefreshStatus={refreshMyMentorStatus}
+              onOpenMentorHome={() => {
+                setUserProfile((prev) => (prev ? { ...prev, role: 'teacher', isTeacher: true } : prev));
+              }}
+              onSignOut={handleSignOut}
             />
           ) : effectivePortal === 'mentor' && canMentor ? (
             mentorGeneratorMode && !isAdmin ? (

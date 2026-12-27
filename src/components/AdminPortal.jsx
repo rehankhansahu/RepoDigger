@@ -20,13 +20,17 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  adminDecideMentorRequest,
+  adminRevokeMentor,
   fetchAdminSharedQuizzes,
+  fetchAllMentorRequests,
   fetchAllProfiles,
   fetchAllQuizAttempts,
   fetchRestrictedEmails,
   getSupabaseConfig,
   restrictEmail,
   saveSupabaseConfig,
+  setUserRole,
   subscribeAdminUpdates,
   unrestrictEmail,
 } from '../services/supabaseClient.js';
@@ -52,21 +56,31 @@ export function AdminPortal({
   onToggleReadOnlyMode,
   isTogglingReadOnly = false,
   focusedAttemptId = '',
+  focusedTab = '',
   dismissedIds = [],
   onDismissNotification,
 }) {
   const apiStats = useApiStats();
-  const [activeTab, setActiveTab] = useState('users'); // 'users' | 'attempts' | 'live' | 'history' | 'quizzes' | 'limits'
+  const [activeTab, setActiveTab] = useState('users'); // 'users' | 'mentor_requests' | 'attempts' | 'live' | 'history' | 'quizzes' | 'limits'
 
   useEffect(() => {
-    if (focusedAttemptId) {
+    if (focusedTab === 'mentor_requests') {
+      setActiveTab('mentor_requests');
+    } else if (focusedAttemptId) {
       setActiveTab('history');
     }
-  }, [focusedAttemptId]);
+  }, [focusedAttemptId, focusedTab]);
   const [profiles, setProfiles] = useState([]);
   const [restrictedEmails, setRestrictedEmails] = useState([]);
   const [sharedQuizzes, setSharedQuizzes] = useState([]);
   const [attempts, setAttempts] = useState([]);
+  const [mentorRequests, setMentorRequests] = useState([]);
+  const [mentorReqSearch, setMentorReqSearch] = useState('');
+  const [mentorReqStatusFilter, setMentorReqStatusFilter] = useState('all'); // 'all' | 'approved' | 'rejected'
+  const [mentorReqNotes, setMentorReqNotes] = useState({});
+  const [confirmMentorAction, setConfirmMentorAction] = useState(null); // { id, approve }
+  const [confirmRevokeId, setConfirmRevokeId] = useState('');
+  const [mentorActionBusyId, setMentorActionBusyId] = useState('');
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -91,16 +105,18 @@ export function AdminPortal({
     setIsLoading(true);
     setError('');
     try {
-      const [profs, restr, quizzes, atts] = await Promise.all([
+      const [profs, restr, quizzes, atts, mReqs] = await Promise.all([
         fetchAllProfiles(),
         fetchRestrictedEmails(),
         fetchAdminSharedQuizzes(),
         fetchAllQuizAttempts(),
+        fetchAllMentorRequests().catch(() => []),
       ]);
       setProfiles(profs);
       setRestrictedEmails(restr);
       setSharedQuizzes(quizzes);
       setAttempts(atts);
+      setMentorRequests(mReqs);
     } catch (err) {
       setError(err?.message || 'Failed to load Super Admin data from Supabase.');
     } finally {
@@ -117,9 +133,75 @@ export function AdminPortal({
       onProfileChange: () => {
         fetchAllProfiles().then(setProfiles).catch(() => {});
       },
+      onMentorRequestChange: () => {
+        fetchAllMentorRequests().then(setMentorRequests).catch(() => {});
+      },
     });
     return unsubscribe;
   }, [loadAdminData]);
+
+  const pendingMentorRequests = useMemo(
+    () => mentorRequests.filter((r) => r.status === 'pending'),
+    [mentorRequests]
+  );
+
+  const decidedMentorRequests = useMemo(() => {
+    const q = mentorReqSearch.trim().toLowerCase();
+    return mentorRequests.filter((r) => {
+      if (r.status === 'pending') return false;
+      if (mentorReqStatusFilter !== 'all' && r.status !== mentorReqStatusFilter) return false;
+      if (q) {
+        const hay = `${r.full_name || ''} ${r.email || ''} ${r.institution || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [mentorRequests, mentorReqSearch, mentorReqStatusFilter]);
+
+  const handleDecideMentorRequest = async (requestId, approve) => {
+    setMentorActionBusyId(requestId);
+    setError('');
+    try {
+      const note = (mentorReqNotes[requestId] || '').trim();
+      await adminDecideMentorRequest(requestId, approve, note);
+      setConfirmMentorAction(null);
+      showToast(approve ? 'Mentor request approved.' : 'Mentor request rejected.');
+      await loadAdminData();
+    } catch (err) {
+      setError(err?.message || 'Failed to decide mentor request.');
+    } finally {
+      setMentorActionBusyId('');
+    }
+  };
+
+  const handleRevokeMentor = async (profile) => {
+    setMentorActionBusyId(profile.id);
+    setError('');
+    try {
+      await adminRevokeMentor(profile.id);
+      setConfirmRevokeId('');
+      showToast(`Revoked mentor access for ${profile.email}.`);
+      await loadAdminData();
+    } catch (err) {
+      setError(err?.message || 'Failed to revoke mentor access.');
+    } finally {
+      setMentorActionBusyId('');
+    }
+  };
+
+  const handleGrantMentor = async (profile) => {
+    setMentorActionBusyId(profile.id);
+    setError('');
+    try {
+      await setUserRole(profile.id, 'teacher');
+      showToast(`Granted mentor access to ${profile.email}.`);
+      await loadAdminData();
+    } catch (err) {
+      setError(err?.message || 'Failed to grant mentor access.');
+    } finally {
+      setMentorActionBusyId('');
+    }
+  };
 
   const restrictedMap = useMemo(() => {
     const map = new Map();
@@ -356,6 +438,19 @@ export function AdminPortal({
         </button>
         <button
           type="button"
+          className={`step-pill clickable ${activeTab === 'mentor_requests' ? 'active' : ''}`}
+          onClick={() => setActiveTab('mentor_requests')}
+        >
+          <GraduationCap size={15} />
+          <span>Mentor Requests</span>
+          {pendingMentorRequests.length > 0 && (
+            <span className="badge badge-hard" style={{ padding: '1px 6px', fontSize: '0.7rem' }}>
+              {pendingMentorRequests.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
           className={`step-pill clickable ${activeTab === 'attempts' ? 'active' : ''}`}
           onClick={() => setActiveTab('attempts')}
         >
@@ -395,6 +490,149 @@ export function AdminPortal({
           <span>API Limits</span>
         </button>
       </div>
+
+      {/* Mentor Requests Tab */}
+      {activeTab === 'mentor_requests' && (
+        <div className="card section-stack">
+          <div className="row-between">
+            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
+              Pending Mentor Requests ({pendingMentorRequests.length})
+            </h3>
+          </div>
+
+          {pendingMentorRequests.length === 0 ? (
+            <p className="field-hint">No pending mentor requests right now.</p>
+          ) : (
+            <div className="admin-list">
+              {pendingMentorRequests.map((req) => (
+                <article key={req.id} className="review-item section-stack" style={{ gap: '8px' }}>
+                  <div className="row-between">
+                    <div>
+                      <div style={{ fontWeight: 700 }}>
+                        {req.full_name}{' '}
+                        <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                          ({req.email})
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        {req.institution ? `${req.institution} · ` : ''}Requested {formatDateTime(req.created_at)}
+                      </div>
+                      {req.reason && (
+                        <div style={{ fontSize: '0.86rem', marginTop: '4px' }}>
+                          {req.reason}
+                        </div>
+                      )}
+                    </div>
+                    <span className="badge badge-medium">Pending</span>
+                  </div>
+
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="Optional admin note..."
+                    value={mentorReqNotes[req.id] || ''}
+                    onChange={(e) => setMentorReqNotes((p) => ({ ...p, [req.id]: e.target.value }))}
+                  />
+
+                  {confirmMentorAction?.id === req.id ? (
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>
+                        {confirmMentorAction.approve
+                          ? `Approve ${req.email} as Mentor?`
+                          : `Reject ${req.email}?`}
+                      </span>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${confirmMentorAction.approve ? 'btn-mentor' : 'btn-danger-outline'}`}
+                        disabled={mentorActionBusyId === req.id}
+                        onClick={() => handleDecideMentorRequest(req.id, confirmMentorAction.approve)}
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setConfirmMentorAction(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-mentor btn-sm"
+                        disabled={mentorActionBusyId === req.id}
+                        onClick={() => setConfirmMentorAction({ id: req.id, approve: true })}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        disabled={mentorActionBusyId === req.id}
+                        onClick={() => setConfirmMentorAction({ id: req.id, approve: false })}
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+
+          <div className="row-between" style={{ marginTop: '12px' }}>
+            <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>
+              Decided Requests ({decidedMentorRequests.length})
+            </h4>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                className="text-input"
+                style={{ maxWidth: '200px' }}
+                placeholder="Search name or email..."
+                value={mentorReqSearch}
+                onChange={(e) => setMentorReqSearch(e.target.value)}
+                aria-label="Search decided mentor requests"
+              />
+              <select
+                className="select-input"
+                value={mentorReqStatusFilter}
+                onChange={(e) => setMentorReqStatusFilter(e.target.value)}
+                aria-label="Filter decided mentor requests"
+              >
+                <option value="all">All Decided</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </div>
+          </div>
+
+          {decidedMentorRequests.length === 0 ? (
+            <p className="field-hint">No decided mentor requests match this filter.</p>
+          ) : (
+            <div className="admin-list">
+              {decidedMentorRequests.map((req) => (
+                <div key={`dec-${req.id}`} className="review-item row-between">
+                  <div>
+                    <div style={{ fontWeight: 600 }}>
+                      {req.full_name} <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({req.email})</span>
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                      Decided by {req.decided_by || 'admin'} on {formatDateTime(req.decided_at)}
+                      {req.admin_note ? ` · Note: ${req.admin_note}` : ''}
+                    </div>
+                  </div>
+                  <span className={`badge ${req.status === 'approved' ? 'badge-easy' : 'badge-hard'}`}>
+                    {req.status === 'approved' ? 'Approved' : 'Rejected'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Tab 1: Registered Users, Teacher Roles & Email Restrictions */}
       {activeTab === 'live' && (
@@ -582,7 +820,45 @@ export function AdminPortal({
                       </div>
 
                       {!isSelf && (
-                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                          {p.role === 'teacher' ? (
+                            confirmRevokeId === p.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-outline btn-sm"
+                                  disabled={mentorActionBusyId === p.id}
+                                  onClick={() => handleRevokeMentor(p)}
+                                >
+                                  Confirm Revoke
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setConfirmRevokeId('')}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => setConfirmRevokeId(p.id)}
+                              >
+                                Revoke Mentor
+                              </button>
+                            )
+                          ) : p.role === 'user' ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={mentorActionBusyId === p.id}
+                              onClick={() => handleGrantMentor(p)}
+                            >
+                              Make Mentor
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             className={`btn btn-sm ${isRestricted ? 'btn-secondary' : 'btn-danger-outline'}`}

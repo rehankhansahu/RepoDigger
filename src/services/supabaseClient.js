@@ -722,7 +722,7 @@ export async function fetchAllQuizAttempts({ quizIds = null } = {}) {
   return data || [];
 }
 
-export function subscribeAdminUpdates({ onAttemptChange, onProfileChange } = {}) {
+export function subscribeAdminUpdates({ onAttemptChange, onProfileChange, onMentorRequestChange } = {}) {
   const supabase = getSupabase();
   if (!supabase) return () => {};
 
@@ -737,6 +737,89 @@ export function subscribeAdminUpdates({ onAttemptChange, onProfileChange } = {})
       'postgres_changes',
       { event: '*', schema: 'public', table: 'profiles' },
       (payload) => onProfileChange?.(payload)
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'mentor_requests' },
+      (payload) => onMentorRequestChange?.(payload)
+    );
+
+  channel.subscribe();
+
+  return () => {
+    try {
+      supabase.removeChannel(channel);
+    } catch {
+      // Ignore cleanup errors
+    }
+  };
+}
+
+// ==================== Mentor Approval RPCs ====================
+
+export async function requestMentorAccess({ fullName, institution = '', reason }) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('request_mentor_access', {
+    p_full_name: fullName,
+    p_institution: institution || '',
+    p_reason: reason,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getMyMentorStatus() {
+  const supabase = getSupabase();
+  if (!supabase) return { role: 'user', latest_request: null };
+  const { data, error } = await supabase.rpc('get_my_mentor_status');
+  if (error) throw error;
+  return data || { role: 'user', latest_request: null };
+}
+
+export async function fetchAllMentorRequests() {
+  const supabase = getSupabase();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('mentor_requests')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function adminDecideMentorRequest(requestId, approve, note = '') {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('admin_decide_mentor_request', {
+    p_request_id: requestId,
+    p_approve: Boolean(approve),
+    p_note: note || null,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function adminRevokeMentor(userId) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('admin_revoke_mentor', {
+    p_user_id: userId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export function subscribeMyMentorRequests(userId, onChange) {
+  const supabase = getSupabase();
+  if (!supabase || !userId) return () => {};
+
+  const channel = supabase
+    .channel(nextChannelName(`my-mentor-req-${userId}`))
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'mentor_requests', filter: `user_id=eq.${userId}` },
+      (payload) => onChange?.(payload)
     );
 
   channel.subscribe();
