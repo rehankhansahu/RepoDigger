@@ -18,6 +18,13 @@ create table if not exists public.profiles (
   last_seen_at timestamptz not null default now()
 );
 
+alter table public.profiles
+  drop constraint if exists profiles_role_check;
+
+alter table public.profiles
+  add constraint profiles_role_check
+  check (role in ('user', 'teacher', 'admin'));
+
 -- 2. Restricted Emails Table (Admin can pre-block or restrict any email)
 create table if not exists public.restricted_emails (
   email text primary key,
